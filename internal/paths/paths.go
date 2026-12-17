@@ -73,12 +73,28 @@ func ModelsRoot() string {
 	return filepath.Join(state, "models")
 }
 
+// SharedModelRootsEnv, when set to a colon-separated list, overrides the
+// shared model roots entirely (empty entries dropped). It exists so tests
+// can point the "other tools" roots at a temp dir and stay isolated from
+// the real ~/.cache etc. on the dev machine; a normal install leaves it
+// unset and gets the defaults. "none" disables aggregation (own root only).
+const SharedModelRootsEnv = "SPROUT_LOCAL_SHARED_MODEL_ROOTS"
+
 // sharedModelRoots are the model directories other Sprout tools populate
 // (sinter's examples and e2e scans use the same set). sprout-local used to
 // look only at its own ModelsRoot, so models pulled by other tools — or
 // placed by hand under ~/.cache/sprout/models — were invisible. Aggregating
 // them here means one listing covers every model on the box.
 func sharedModelRoots() []string {
+	if override, ok := os.LookupEnv(SharedModelRootsEnv); ok {
+		var out []string
+		for _, p := range filepath.SplitList(override) {
+			if p != "" && p != "none" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
 	h := HomeDir()
 	if h == "" {
 		return nil

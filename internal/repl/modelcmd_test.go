@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sprout-foundry/sprout-local/internal/download"
+	"github.com/sprout-foundry/sprout-local/internal/paths"
 )
 
 // makeFakeModelDir creates a directory that passes isModelDir (config.json
@@ -69,6 +70,9 @@ func TestAvailableModelNames(t *testing.T) {
 	t.Setenv("SPROUT_LOCAL_MODELS_ROOT", root)
 	// Isolate from any real ~/.sprout-local state on the dev machine.
 	t.Setenv("SPROUT_LOCAL_STATE_ROOT", t.TempDir())
+	// Isolate from the real shared roots (~/.cache etc.) so the expected
+	// list is machine-independent.
+	t.Setenv(paths.SharedModelRootsEnv, t.TempDir())
 	t.Setenv("SPROUT_LOCAL_MODEL_DIR", "") // explicit var checked first
 	// Pin the process default inside the root so the expected list is
 	// machine-independent (the real default dir may or may not exist).

@@ -59,6 +59,9 @@ func TestBestInstalledModel(t *testing.T) {
 	t.Setenv("SPROUT_LOCAL_STATE_ROOT", t.TempDir())
 	t.Setenv("SPROUT_LOCAL_MODEL_DIR", "")
 	t.Setenv("LOCAL_MODEL_DIR", "")
+	// Isolate from the real shared roots (~/.cache etc.) so the "empty"
+	// and "missing" cases below actually see no models.
+	t.Setenv(SharedModelRootsEnv, t.TempDir())
 
 	// Tuned export preferred over alphabetically-earlier models.
 	root := t.TempDir()
