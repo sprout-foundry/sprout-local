@@ -103,8 +103,8 @@ func handlePullCommand(name string, active *string) {
 }
 
 // modelFromRef resolves a model reference to an MLX-format directory:
-// absolute or ~/ path, bare directory name under the shared models root,
-// then catalog name (its Dir).
+// absolute or ~/ path, bare directory name under any aggregated model
+// root, then catalog name (its Dir).
 func modelFromRef(ref string) (string, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
@@ -119,8 +119,7 @@ func modelFromRef(ref string) (string, error) {
 		}
 		return "", fmt.Errorf("%s is not an MLX-format model directory (need config.json + tokenizer.json + *.safetensors)", ref)
 	}
-	cand := filepath.Join(paths.ModelsRoot(), ref)
-	if paths.IsModelDir(cand) {
+	if cand := paths.FindModelDir(ref); cand != "" {
 		return cand, nil
 	}
 	for _, m := range catalog.ModelCatalog {
@@ -131,16 +130,23 @@ func modelFromRef(ref string) (string, error) {
 	return "", fmt.Errorf("no installed model %q — /models lists what's available, /pull downloads from the catalog", ref)
 }
 
-// availableModelNames lists installed models: MLX-format directories under
-// the shared models root, plus the process default when it lives elsewhere
-// (e.g. SPROUT_LOCAL_MODEL_DIR pointing outside the root). Sorted; the
-// active default is prepended so it can be listed first.
+// availableModelNames lists installed models: MLX-format directories across
+// every aggregated model root, plus the process default when it lives
+// elsewhere (e.g. SPROUT_LOCAL_MODEL_DIR pointing outside the roots).
+// Sorted; the active default is prepended so it can be listed first.
 func availableModelNames() (names []string, def string) {
-	root := paths.ModelsRoot()
-	entries, err := os.ReadDir(root)
-	if err == nil {
+	seen := map[string]bool{}
+	for _, root := range paths.ModelRoots() {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
 		for _, e := range entries {
-			if e.IsDir() && paths.IsModelDir(filepath.Join(root, e.Name())) {
+			if !e.IsDir() || seen[e.Name()] {
+				continue
+			}
+			if paths.IsModelDir(filepath.Join(root, e.Name())) {
+				seen[e.Name()] = true
 				names = append(names, e.Name())
 			}
 		}

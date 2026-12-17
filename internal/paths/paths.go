@@ -73,6 +73,61 @@ func ModelsRoot() string {
 	return filepath.Join(state, "models")
 }
 
+// sharedModelRoots are the model directories other Sprout tools populate
+// (sinter's examples and e2e scans use the same set). sprout-local used to
+// look only at its own ModelsRoot, so models pulled by other tools — or
+// placed by hand under ~/.cache/sprout/models — were invisible. Aggregating
+// them here means one listing covers every model on the box.
+func sharedModelRoots() []string {
+	h := HomeDir()
+	if h == "" {
+		return nil
+	}
+	return []string{
+		filepath.Join(h, ".cache", "sprout", "models"),
+		filepath.Join(h, ".local", "share", "sprout", "models"),
+		filepath.Join(h, ".auto-term", "models"),
+	}
+}
+
+// ModelRoots returns every directory that may hold a model, in preference
+// order: sprout-local's own ModelsRoot first (where -pull writes), then the
+// shared roots other Sprout tools use. Duplicates are collapsed, and an
+// empty ModelsRoot (no home resolvable) is skipped. This is the set the
+// listing, /models, and default-resolution scans walk.
+func ModelRoots() []string {
+	var roots []string
+	seen := map[string]bool{}
+	add := func(r string) {
+		if r == "" || seen[r] {
+			return
+		}
+		seen[r] = true
+		roots = append(roots, r)
+	}
+	add(ModelsRoot())
+	for _, r := range sharedModelRoots() {
+		add(r)
+	}
+	return roots
+}
+
+// FindModelDir locates a bare model-directory name across every ModelRoot,
+// returning the absolute path of the first match. It returns "" when no root
+// contains a directory of that name that looks like a model.
+func FindModelDir(name string) string {
+	if name == "" {
+		return ""
+	}
+	for _, root := range ModelRoots() {
+		cand := filepath.Join(root, name)
+		if IsModelDir(cand) {
+			return cand
+		}
+	}
+	return ""
+}
+
 // SkillsDir is the skills directory: SPROUT_LOCAL_SKILLS_DIR, else
 // <StateRoot>/skills (default ~/.sprout-local/skills). Legacy compat:
 // when the new directory does not exist but the pre-migration

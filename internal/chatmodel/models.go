@@ -14,22 +14,29 @@ import (
 	"github.com/sprout-foundry/sprout-local/internal/paths"
 )
 
-// AvailableModels lists the MLX model directories under the shared models
-// root (names only, sorted). A pinned SPROUT_LOCAL_MODEL_DIR means no
-// listing: the process has exactly one model.
+// AvailableModels lists the MLX model directories across every aggregated
+// model root (names only, sorted, de-duplicated). A pinned
+// SPROUT_LOCAL_MODEL_DIR means no listing: the process has exactly one
+// model.
 func AvailableModels() []string {
 	if _, pinned := paths.ModelDirEnv(); pinned != "" {
 		return nil // pinned: no listing
 	}
-	root := paths.ModelsRoot()
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil
-	}
+	seen := map[string]bool{}
 	var names []string
-	for _, e := range entries {
-		if e.IsDir() && paths.IsModelDir(filepath.Join(root, e.Name())) {
-			names = append(names, e.Name())
+	for _, root := range paths.ModelRoots() {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() || seen[e.Name()] {
+				continue
+			}
+			if paths.IsModelDir(filepath.Join(root, e.Name())) {
+				seen[e.Name()] = true
+				names = append(names, e.Name())
+			}
 		}
 	}
 	sort.Strings(names)
@@ -37,7 +44,7 @@ func AvailableModels() []string {
 }
 
 // ResolveModelName maps a UI/API model name to a model directory. Bare
-// names resolve against the shared models root; absolute paths pass
+// names resolve against every aggregated model root; absolute paths pass
 // through. Empty name → the process default (paths.ResolveModelDir).
 func ResolveModelName(name string) (string, error) {
 	name = strings.TrimSpace(name)
@@ -54,9 +61,8 @@ func ResolveModelName(name string) (string, error) {
 		}
 		return "", fmt.Errorf("%s is not an MLX-format model directory", name)
 	}
-	cand := filepath.Join(paths.ModelsRoot(), name)
-	if paths.IsModelDir(cand) {
+	if cand := paths.FindModelDir(name); cand != "" {
 		return cand, nil
 	}
-	return "", fmt.Errorf("model %q not found under %s", name, paths.ModelsRoot())
+	return "", fmt.Errorf("model %q not found under any model root (%s)", name, strings.Join(paths.ModelRoots(), ", "))
 }

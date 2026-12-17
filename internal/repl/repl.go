@@ -520,7 +520,7 @@ func printHelp() {
 	fmt.Println("  /tools [on|off|yolo]  Toggle tool calling (read_file, write_file, run_command, web_fetch); remembered across sessions")
 	fmt.Println("  /exit            Quit (also /quit, /q)")
 	fmt.Println()
-	fmt.Println("Model refs: name under " + paths.ModelsRoot() + ", catalog name, or a path.")
+	fmt.Println("Model refs: a name under any model root (" + paths.ModelsRoot() + " and the shared sprout roots), a catalog name, or a path.")
 	fmt.Println(`Multiline: type """ alone on a line, type your text, end with """ on its own line.`)
 	fmt.Println(`One-shot:   chatllm -p "your question"`)
 	fmt.Println(`Web UI:     chatllm -serve [-addr 127.0.0.1:8321]`)

@@ -37,35 +37,45 @@ func ModelDirEnv() (varName, dir string) {
 	return "", ""
 }
 
-// BestInstalledModel scans the models root for MLX-format model
+// BestInstalledModel scans every ModelRoot for MLX-format model
 // directories and returns the best installed one: the tuned 4B export
 // when present (preserves the historical default where it lives),
-// otherwise the alphabetically-first model dir. A missing or empty root
-// yields "" — the caller surfaces the actionable error.
+// otherwise the alphabetically-first model dir across the aggregated
+// roots. No model anywhere yields "" — the caller surfaces the
+// actionable error.
 func BestInstalledModel() string {
-	root := ModelsRoot()
-	if root == "" {
-		return ""
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return ""
-	}
 	var names []string
-	for _, e := range entries {
-		if !e.IsDir() || !IsModelDir(filepath.Join(root, e.Name())) {
+	// name -> the root it was found under, so the preferred-name hit and
+	// the alphabetical fallback both resolve to a concrete directory.
+	found := map[string]string{}
+	for _, root := range ModelRoots() {
+		entries, err := os.ReadDir(root)
+		if err != nil {
 			continue
 		}
-		if e.Name() == preferredModelName {
-			return filepath.Join(root, e.Name())
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			dir := filepath.Join(root, e.Name())
+			if !IsModelDir(dir) {
+				continue
+			}
+			if _, dup := found[e.Name()]; dup {
+				continue // already seen under a higher-preference root
+			}
+			found[e.Name()] = dir
+			names = append(names, e.Name())
 		}
-		names = append(names, e.Name())
+	}
+	if preferred, ok := found[preferredModelName]; ok {
+		return preferred
 	}
 	if len(names) == 0 {
 		return ""
 	}
 	sort.Strings(names)
-	return filepath.Join(root, names[0])
+	return found[names[0]]
 }
 
 // ResolveModelDir returns the MLX-format model directory for sinter, or
@@ -74,11 +84,12 @@ func BestInstalledModel() string {
 // Resolution order:
 //  1. SPROUT_LOCAL_MODEL_DIR, or the legacy LOCAL_MODEL_DIR (MLX-format
 //     directory: config.json + tokenizer.json + *.safetensors)
-//  2. the RAM-aware catalog pick for the models root
-//     (SPROUT_LOCAL_MODELS_ROOT or <stateRoot>/models):
-//     catalog.SelectModelForRAM walks the suggested tier down to smaller
-//     ones plus one stretch tier, preferring installed sprout-tuned
-//     variants and honoring the memory gate
+//  2. the RAM-aware catalog pick, tried against every ModelRoot in
+//     preference order (sprout-local's own root first, then the shared
+//     roots other Sprout tools populate). catalog.SelectModelForRAM walks
+//     the suggested tier down to smaller ones plus one stretch tier,
+//     preferring installed sprout-tuned variants and honoring the memory
+//     gate
 //  3. the BestInstalledModel scan as a fallback, which also covers
 //     manually-added non-catalog model dirs that SelectModelForRAM cannot
 //     see
@@ -89,9 +100,9 @@ func ResolveModelDir() string {
 		}
 		log.Fatalf("%s=%s does not look like a model directory (need config.json + tokenizer.json + *.safetensors)", varName, envDir)
 	}
-	root := ModelsRoot()
-	if root != "" {
-		if m, err := catalog.SelectModelForRAM(root, sysinfo.TotalSystemRAM()); err == nil && m != nil {
+	ram := sysinfo.TotalSystemRAM()
+	for _, root := range ModelRoots() {
+		if m, err := catalog.SelectModelForRAM(root, ram); err == nil && m != nil {
 			if IsModelDir(m.Dir) {
 				return m.Dir
 			}

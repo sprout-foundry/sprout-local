@@ -47,11 +47,13 @@ const firstRunAttempts = 3
 // the returned true before any exit, "later/skip" exits 0, and EOF or
 // exhausting the attempt budget exits 1.
 func FirstRun(ctx context.Context, r *bufio.Reader) bool {
-	root := paths.ModelsRoot()
 	ram := sysinfo.TotalSystemRAM()
 	suggested := catalog.SuggestedForRAM(ram)
 
-	fmt.Println("No models found in " + root + ".")
+	fmt.Println("No models found in any model root:")
+	for _, root := range paths.ModelRoots() {
+		fmt.Println("  " + root)
+	}
 	fmt.Println("Models available to pull (RAM tier for this machine):")
 	entries := catalog.ModelCatalog
 	printFirstRunList(entries, ram, suggested)

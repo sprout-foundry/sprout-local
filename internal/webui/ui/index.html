@@ -1113,8 +1113,8 @@
         gmBusy.textContent = '';
         fetch('/pull').then(function (r) { return r.json(); }).then(function (data) {
           var catalog = data.catalog || [];
-          if (data.models_root) {
-            gmSub.textContent = 'No local models in ' + data.models_root +
+          if (data.models_roots && data.models_roots.length) {
+            gmSub.textContent = 'No local models in ' + data.models_roots.join(', ') +
               '. Pick one below — it downloads to this machine and nothing leaves it.';
           }
           if (!catalog.length) return;

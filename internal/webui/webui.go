@@ -773,7 +773,7 @@ func (s *webServer) handlePullCatalog(w http.ResponseWriter, r *http.Request) {
 		"catalog":     entries,
 		"suggested":   suggested.Name,
 		"installed":   chatmodel.AvailableModels(),
-		"models_root": paths.ModelsRoot(),
+		"models_roots": paths.ModelRoots(),
 	})
 }
 
