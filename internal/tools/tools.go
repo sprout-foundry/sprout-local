@@ -276,18 +276,26 @@ func toolPromptBlock() string {
 // ─── Protocol selection ──────────────────────────────────────────────────
 
 // ToolProtocolForModelDir reports the tool-call protocol a model directory
-// speaks, from config.json model_type + tokenizer.json control tokens:
-// "minicpm5" for MiniCPM5 (native <function name="…"><param …/></function>
+// speaks: "minicpm5" for MiniCPM5 (native <function name="…"><param …/></function>
 // XML), "qwen" for everything else (the qwen3.5 <tool_call>/<function=name>
 // markup).
+//
+// The tokenizer is the source of truth: MiniCPM5 ships model_type "llama"
+// (it is a Llama-architecture model), so config.json cannot distinguish it
+// from any other Llama-format dir — and the official openbmb MLX export has
+// an empty `{}` config.json entirely. The /think + /no_think control tokens
+// in tokenizer.json are MiniCPM5-family specific. config.json's model_type
+// stays as a secondary hint for dirs without those tokens.
 func ToolProtocolForModelDir(dir string) string {
-	data, err := os.ReadFile(filepath.Join(dir, "config.json"))
-	if err == nil {
+	if isMiniCPM5Tokenizer(filepath.Join(dir, "tokenizer.json")) {
+		return "minicpm5"
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil {
 		var cfg struct {
 			ModelType string `json:"model_type"`
 		}
-		if json.Unmarshal(data, &cfg) == nil && strings.EqualFold(cfg.ModelType, "llama") &&
-			isMiniCPM5Tokenizer(filepath.Join(dir, "tokenizer.json")) {
+		if json.Unmarshal(data, &cfg) == nil &&
+			strings.Contains(strings.ToLower(cfg.ModelType), "minicpm") {
 			return "minicpm5"
 		}
 	}

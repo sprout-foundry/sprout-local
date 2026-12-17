@@ -16,6 +16,9 @@ func TestMiniCPM5ProtocolDetection(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := fmt.Sprintf(`{"model_type": %q}`, modelType)
+		if modelType == "" {
+			cfg = "{}" // the official openbmb MLX export ships an empty config.json
+		}
 		if err := os.WriteFile(filepath.Join(d, "config.json"), []byte(cfg), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -31,6 +34,17 @@ func TestMiniCPM5ProtocolDetection(t *testing.T) {
 	mini := writeModel("mini", "llama", true)
 	if got := ToolProtocolForModelDir(mini); got != "minicpm5" {
 		t.Fatalf("MiniCPM5 dir should resolve to minicpm5 protocol, got %q", got)
+	}
+	// Regression: empty config.json (official MLX export) must not hide the
+	// protocol — the tokenizer's /think + /no_think tokens decide.
+	officialExport := writeModel("official", "", true)
+	if got := ToolProtocolForModelDir(officialExport); got != "minicpm5" {
+		t.Fatalf("MiniCPM5 dir with empty config.json should resolve to minicpm5 protocol, got %q", got)
+	}
+	// Secondary hint: explicit minicpm model_type without the tokens.
+	hinted := writeModel("hinted", "minicpm", false)
+	if got := ToolProtocolForModelDir(hinted); got != "minicpm5" {
+		t.Fatalf("minicpm model_type hint should resolve to minicpm5 protocol, got %q", got)
 	}
 	qwen := writeModel("qwen", "qwen3_5_text", false)
 	if got := ToolProtocolForModelDir(qwen); got != "qwen" {

@@ -57,11 +57,6 @@ func main() {
 		config.MaxTokens = *flagMaxTokens
 	}
 	config.LoadToolsPreference()
-	if prefPath := config.ToolsPreferencePath(); prefPath != "" && !config.ToolsRequested {
-		// A persisted off is a deliberate earlier choice, but it silently
-		// overrides the default-on after every rebuild — surface it.
-		log.Printf("tools off (persisted in %s — run /tools on to re-enable)", prefPath)
-	}
 	if *flagTools != "" {
 		switch strings.ToLower(*flagTools) {
 		case "on":
@@ -73,6 +68,12 @@ func main() {
 		default:
 			log.Printf("ignoring -tools %q: want on, off, or yolo", *flagTools)
 		}
+	}
+	if prefPath := config.ToolsPreferencePath(); prefPath != "" && !config.ToolsRequested {
+		// A persisted off is a deliberate earlier choice, but it silently
+		// overrides the default-on after every rebuild — surface it. Checked
+		// after -tools so `-tools on` never logs "tools off".
+		log.Printf("tools off (persisted in %s — run /tools on to re-enable)", prefPath)
 	}
 
 	// Engine chatter (sinter load/warmup lines) is filtered out unless -v
