@@ -124,6 +124,17 @@ var toolRegistry = []ToolSpec{
 		},
 		Run: toolRunWebFetch,
 	},
+	{
+		Name:        "search",
+		Description: "Search file contents under a directory for a substring or regex (like grep). Returns matching lines with file:line prefixes. Use to find where something is defined or used.",
+		Parameters: []ToolParam{
+			{Name: "pattern", TypeName: "string", Description: "Substring to find, or a regex if regex=true", Required: true},
+			{Name: "path", TypeName: "string", Description: "Directory or file to search (default: current directory)", Required: false},
+			{Name: "regex", TypeName: "boolean", Description: "Treat pattern as a regular expression (default: false, literal substring)", Required: false},
+			{Name: "glob", TypeName: "string", Description: "Only search files whose name matches this glob, e.g. *.go (optional)", Required: false},
+		},
+		Run: toolRunSearch,
+	},
 }
 
 // toolDeclJSON renders a ToolSpec as the JSON declaration object the chat
@@ -875,6 +886,12 @@ func toolRunEditFile(ctx context.Context, args map[string]string) (string, error
 // narrow the path instead.
 const listDirEntryCap = 200
 
+// searchHitCap bounds how many matching lines the search tool reports, and
+// searchMaxFileBytes skips files larger than this (generated/minified
+// blobs). Both keep results useful instead of flooding the context window.
+const searchHitCap = 100
+const searchMaxFileBytes = 2 << 20 // 2 MiB
+
 // toolRunListDir lists a directory: directories first (trailing /), then
 // files with sizes, each group alphabetical case-insensitively.
 func toolRunListDir(ctx context.Context, args map[string]string) (string, error) {
@@ -1037,4 +1054,169 @@ func toolRunWebFetch(ctx context.Context, args map[string]string) (string, error
 		text = text[:config.ToolResultCap] + "\n…[truncated]"
 	}
 	return text, nil
+}
+
+// toolRunSearch greps file contents under a path. Literal substring by
+// default; regex=true compiles the pattern. Walks the sandboxed path,
+// skips files larger than searchMaxFileBytes and common binary/asset
+// extensions, and caps output at searchHitCap matching lines so results
+// stay useful instead of flooding the context window.
+func toolRunSearch(ctx context.Context, args map[string]string) (string, error) {
+	pattern := args["pattern"]
+	if strings.TrimSpace(pattern) == "" {
+		return "", fmt.Errorf("empty pattern")
+	}
+	isRegex := strings.EqualFold(strings.TrimSpace(args["regex"]), "true") ||
+		strings.EqualFold(strings.TrimSpace(args["regex"]), "1")
+
+	var matcher func(string) bool
+	if isRegex {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return "", fmt.Errorf("invalid regex: %w", err)
+		}
+		matcher = re.MatchString
+	} else {
+		matcher = func(s string) bool { return strings.Contains(s, pattern) }
+	}
+
+	globPat := strings.TrimSpace(args["glob"])
+	var globMatcher func(string) bool
+	if globPat != "" {
+		globMatcher = func(name string) bool {
+			ok, _ := pathMatch(globPat, name)
+			return ok
+		}
+	}
+
+	root := strings.TrimSpace(args["path"])
+	if root == "" {
+		root = "."
+	}
+	rootPath, err := ResolveToolPath(root)
+	if err != nil {
+		return "", err
+	}
+
+	hits := 0
+	truncated := false
+	skipped := 0
+	var sb strings.Builder
+
+	err = filepath.Walk(rootPath, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil // skip unreadable entries
+		}
+		if info.IsDir() {
+			// Skip VCS/build/dependency dirs — they drown real hits.
+			base := info.Name()
+			if base == ".git" || base == "node_modules" || base == "vendor" ||
+				base == ".cache" || base == "target" || base == "build" ||
+				base == "dist" || base == ".venv" || base == "__pycache__" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if info.Size() > searchMaxFileBytes {
+			skipped++
+			return nil
+		}
+		if globMatcher != nil && !globMatcher(filepath.Base(p)) {
+			return nil
+		}
+		if isBinaryFile(p) {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		rel, relErr := filepath.Rel(cwd(), p)
+		if relErr != nil {
+			rel = p
+		}
+		lines := strings.Split(string(data), "\n")
+		for i, line := range lines {
+			if !matcher(line) {
+				continue
+			}
+			if hits >= searchHitCap {
+				truncated = true
+				return filepath.SkipAll
+			}
+			if sb.Len() > 0 {
+				sb.WriteByte('\n')
+			}
+			sb.WriteString(fmt.Sprintf("%s:%d: %s", rel, i+1, strings.TrimSpace(line)))
+			hits++
+		}
+		return nil
+	})
+	if err != nil && err != filepath.SkipAll {
+		return "", err
+	}
+
+	if hits == 0 {
+		msg := fmt.Sprintf("no matches for %q", pattern)
+		if skipped > 0 {
+			msg += fmt.Sprintf(" (%d oversized files skipped)", skipped)
+		}
+		return msg, nil
+	}
+	header := fmt.Sprintf("%d match%s", hits, Plural(hits))
+	if truncated {
+		header += fmt.Sprintf(" (capped at %d; narrow the path or pattern)", searchHitCap)
+	}
+	if skipped > 0 {
+		header += fmt.Sprintf(", %d oversized files skipped", skipped)
+	}
+	return header + "\n" + truncateToolResult(sb.String()), nil
+}
+
+// pathMatch reports whether name matches a glob pattern, allowing the
+// pattern to span path separators (filepath.Match does not). A leading
+// "**/" lets it match at any depth.
+func pathMatch(pattern, name string) (bool, error) {
+	if strings.HasPrefix(pattern, "**/") {
+		rest := strings.TrimPrefix(pattern, "**/")
+		if ok, _ := filepath.Match(rest, name); ok {
+			return true, nil
+		}
+		// Also try matching just the base name for simple globs.
+		return filepath.Match(rest, filepath.Base(name))
+	}
+	return filepath.Match(pattern, filepath.Base(name))
+}
+
+// binaryExts are extensions skipped by search (binary/asset files where a
+// text grep is meaningless and would just waste time).
+var binaryExts = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".bmp": true,
+	".ico": true, ".webp": true, ".mp3": true, ".mp4": true, ".wav": true,
+	".mov": true, ".avi": true, ".pdf": true, ".zip": true, ".tar": true,
+	".gz": true, ".bz2": true, ".xz": true, ".7z": true, ".rar": true,
+	".so": true, ".dylib": true, ".dll": true, ".a": true, ".o": true,
+	".bin": true, ".exe": true, ".woff": true, ".woff2": true, ".ttf": true,
+	".eot": true, ".class": true, ".pyc": true, ".jar": true,
+}
+
+// isBinaryFile reports whether p should be skipped as a binary/asset file,
+// by extension first and a NUL-byte sniff as a fallback.
+func isBinaryFile(p string) bool {
+	if binaryExts[strings.ToLower(filepath.Ext(p))] {
+		return true
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	buf := make([]byte, 512)
+	n, _ := f.Read(buf)
+	for i := 0; i < n; i++ {
+		if buf[i] == 0 {
+			return true
+		}
+	}
+	return false
 }

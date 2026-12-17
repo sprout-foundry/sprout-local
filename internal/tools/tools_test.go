@@ -395,10 +395,74 @@ func TestToolRunFileInfo(t *testing.T) {
 	}
 }
 
+// TestToolRunSearch covers the grep tool: literal substring, regex mode,
+// glob filtering, the no-match answer, and skipping .git dirs.
+func TestToolRunSearch(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package main\n\nfunc hello() {}\n// TODO fix this\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.txt"), []byte("nothing here\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, ".git"), 0o755)
+	os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("TODO fix this\n"), 0o644)
+
+	// Literal substring: finds the TODO in a.go, not in .git.
+	got, err := toolRunSearch(context.Background(), map[string]string{
+		"pattern": "TODO", "path": dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "a.go:") || !strings.Contains(got, "TODO fix this") {
+		t.Errorf("literal search = %q", got)
+	}
+	if strings.Contains(got, ".git") {
+		t.Errorf("search should skip .git: %q", got)
+	}
+
+	// Regex mode.
+	got, err = toolRunSearch(context.Background(), map[string]string{
+		"pattern": `func\s+\w+`, "path": dir, "regex": "true",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "func hello") {
+		t.Errorf("regex search = %q", got)
+	}
+
+	// Glob filtering: only *.go is searched.
+	got, err = toolRunSearch(context.Background(), map[string]string{
+		"pattern": "TODO", "path": dir, "glob": "*.go",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "a.go:") {
+		t.Errorf("glob search = %q", got)
+	}
+
+	// No match is a normal answer.
+	got, err = toolRunSearch(context.Background(), map[string]string{
+		"pattern": "zzz-not-present", "path": dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "no matches") {
+		t.Errorf("no-match = %q", got)
+	}
+
+	// Invalid regex is an error.
+	if _, err := toolRunSearch(context.Background(), map[string]string{
+		"pattern": "[", "path": dir, "regex": "true",
+	}); err == nil {
+		t.Error("invalid regex should error")
+	}
+}
+
 // TestToolRegistryOrder pins the deterministic registry order — sinter's
 // prefix cache depends on it staying stable.
 func TestToolRegistryOrder(t *testing.T) {
-	want := []string{"read_file", "write_file", "edit_file", "list_dir", "file_info", "run_command", "web_fetch"}
+	want := []string{"read_file", "write_file", "edit_file", "list_dir", "file_info", "run_command", "web_fetch", "search"}
 	if len(toolRegistry) != len(want) {
 		t.Fatalf("registry has %d tools, want %d", len(toolRegistry), len(want))
 	}
