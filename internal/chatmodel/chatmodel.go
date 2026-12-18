@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sprout-foundry/sinter/llm"
 
@@ -558,6 +559,13 @@ func RunGeneration(
 	// above); the trace is stashed for the reasoning channel. HygieneAll is
 	// still applied as a safety net against stray markers.
 	guardText := split.answer.String()
+	// Empty-answer fallback: a confused small model can ramble in its
+	// thinking trace and never close </think>, leaving the answer empty.
+	// Returning empty would trip seed's blank-response guard and kill the
+	// turn with a confusing error. Degrade gracefully: surface the tail of
+	// the trace as the answer so the user gets the model's reasoning
+	// instead of a hard failure.
+	guardText = emptyAnswerFallback(guardText, split.trace.String(), genTokens)
 	text = HygieneAll(guardText)
 	if os.Getenv("SPROUT_LOCAL_RAW") == "1" {
 		if text == "" && genTokens > 0 {
@@ -570,6 +578,48 @@ func RunGeneration(
 		}
 	}
 	return text, metrics, nil
+}
+
+// emptyAnswerFallback recovers a generation whose answer is empty but whose
+// reasoning trace is substantial. Small models asked to re-answer after a
+// repetition reminder sometimes ramble in the thinking trace and never emit
+// </think>, so the think-split routes everything to the trace and the answer
+// comes back blank — which seed's blank-response guard would turn into a hard
+// error. When that happens, return the tail of the trace (prefixed with a
+// note) instead of an empty string, so the turn degrades gracefully.
+//
+// It only acts when the answer is empty, a trace exists, and the generation
+// actually produced tokens; a genuinely empty generation (no tokens) is left
+// empty so seed can report it honestly.
+func emptyAnswerFallback(answer, trace string, genTokens int) string {
+	if strings.TrimSpace(answer) != "" || genTokens <= 0 {
+		return answer
+	}
+	t := strings.TrimSpace(trace)
+	if t == "" {
+		return answer
+	}
+	const fallbackChars = 2000
+	if len(t) > fallbackChars {
+		t = t[len(t)-fallbackChars:]
+		// Drop a partial first line so the fallback does not start
+		// mid-word; keep at most a short lead-in before giving up.
+		if i := strings.Index(t, "\n"); i >= 0 && i < 200 {
+			t = t[i+1:]
+		}
+		// The byte slice may start mid-rune; walk forward to the first
+		// rune boundary so the tail is valid UTF-8.
+		for _, r := range t {
+			if r == utf8.RuneError {
+				if _, size := utf8.DecodeRuneInString(t); size > 0 {
+					t = t[size:]
+					continue
+				}
+			}
+			break
+		}
+	}
+	return "*(the model did not finish its answer — showing the end of its reasoning)*\n\n" + t
 }
 
 // HygieneAll is the full post-generation cleanup pass (mirrors gmitllm):
