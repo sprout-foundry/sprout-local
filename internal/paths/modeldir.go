@@ -24,6 +24,14 @@ import (
 // tuned export is the smallest quant that stays cogent at this size.
 const preferredModelName = "qwen3.5-4b-sprout-tuned-mlx-q5"
 
+// preferredRemoteModel is the default GGUF served on the remote-inference
+// (llama.cpp server) path when no SPROUT_LOCAL_MODEL_DIR override is set.
+// It is a dense 9B Q4_K_M — a strong general reasoner that fits this box
+// with headroom and decodes faster than the 35B MoE. Resolved by basename
+// against the GGUF roots; if absent, resolution falls through to the
+// existing catalog/scan behavior.
+const preferredRemoteModel = "Qwen3.5-9B-Q4_K_M.gguf"
+
 // ModelDirEnv returns the explicit model-directory override:
 // SPROUT_LOCAL_MODEL_DIR first, the legacy LOCAL_MODEL_DIR as fallback.
 // The variable name that supplied it is returned so error messages can
@@ -109,6 +117,15 @@ func ResolveModelDir() string {
 			return envDir
 		}
 		log.Fatalf("%s=%s does not look like a model directory (need config.json + tokenizer.json + *.safetensors)", varName, envDir)
+	}
+	// Remote-inference path with no override: default to the preferred GGUF
+	// when it is installed, so the server-backed default is a real servable
+	// model rather than an MLX dir name the server cannot load. Falls
+	// through to the catalog/scan behavior when the preferred GGUF is absent.
+	if llm.RemoteInferenceActive() {
+		if gguf := FindGGUF(preferredRemoteModel); gguf != "" {
+			return gguf
+		}
 	}
 	ram := sysinfo.TotalSystemRAM()
 	for _, root := range ModelRoots() {
