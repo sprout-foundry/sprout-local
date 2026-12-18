@@ -392,6 +392,58 @@ func convModelName(conv *conversations.Conversation) string {
 	return ""
 }
 
+// sameModel reports whether the model a llama.cpp server is serving
+// (a GGUF path from /props) is the same model as a resolved model path or
+// directory name. It compares case-insensitively on the GGUF basename, and
+// also treats an MLX dir name as a match when it names the same model as
+// the served GGUF (e.g. served LFM3-VL-2B-Q4_K_M.gguf vs dir lfm3-vl-2b),
+// so the default-model path never triggers a needless server restart.
+func sameModel(servedPath, resolved string) bool {
+	servedBase := strings.ToLower(filepath.Base(servedPath))
+	resolvedBase := strings.ToLower(filepath.Base(resolved))
+	if servedBase == "" || resolvedBase == "" {
+		return false
+	}
+	if servedBase == resolvedBase {
+		return true
+	}
+	// Strip quantization/format suffixes to compare the model stem:
+	// "lfm3-vl-2b-q4_k_m.gguf" and "lfm3-vl-2b" share the stem "lfm3-vl-2b".
+	servedStem := modelStem(servedBase)
+	resolvedStem := modelStem(resolvedBase)
+	return servedStem != "" && servedStem == resolvedStem
+}
+
+// modelStem reduces a model name/filename to its comparing stem: lowercase,
+// dropping a trailing .gguf/.safetensors extension and common quantization
+// tokens (q4_k_m, iq3_xxs, 4bit, mlx, etc.) so "LFM3-VL-2B-Q4_K_M.gguf"
+// and "lfm3-vl-2b" compare equal.
+func modelStem(s string) string {
+	s = strings.TrimSuffix(s, ".gguf")
+	s = strings.TrimSuffix(s, ".safetensors")
+	// Drop separators, then remove quant/format tokens.
+	tokens := strings.FieldsFunc(s, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.' || r == ' '
+	})
+	var kept []string
+	for _, t := range tokens {
+		if t == "" {
+			continue
+		}
+		low := strings.ToLower(t)
+		// Quantization / format / precision markers that differ between an
+		// MLX dir name and a GGUF filename for the same model.
+		switch low {
+		case "q4", "k", "m", "q5", "q8", "q6", "q2", "q3", "iq3", "xxs", "xs",
+			"mlx", "4bit", "5bit", "8bit", "bit", "gguf", "sprout", "tuned",
+			"ud", "it", "instruct", "chat", "bf16", "fp16":
+			continue
+		}
+		kept = append(kept, low)
+	}
+	return strings.Join(kept, "-")
+}
+
 // ensureAgentFor is ensureAgent with an initial conversation: a fresh
 // agent whose state is imported from the saved transcript.
 func (s *webServer) ensureAgentFor(c *wsClient, modelDir string, tools bool, conv *conversations.Conversation) error {
@@ -502,11 +554,30 @@ func (s *webServer) handleTurn(ctx context.Context, c *wsClient, modelName strin
 	if modelName != "" && modelName != c.model {
 		c.model = modelName
 	}
-	if _, err := chatmodel.ResolveModelName(c.model); err != nil {
+	dir, err := chatmodel.ResolveModelName(c.model)
+	if err != nil {
 		c.enqueue(map[string]string{"error": err.Error()})
 		return
 	}
-	dir, _ := chatmodel.ResolveModelName(c.model)
+
+	// Remote-inference path: the llama.cpp server owns inference and loads
+	// one model at a time. Swap the server only when the user explicitly
+	// selected a model that the server is NOT already serving. An empty or
+	// auto-resolved model (the process default) must NOT trigger a swap: on
+	// this box the default resolves to an MLX dir name while the server
+	// serves a GGUF, so a naive basename comparison would restart the server
+	// on every turn and the turn would never complete. Compare GGUF-to-GGUF
+	// and only act on an explicit, different selection.
+	if llm.RemoteInferenceActive() && modelName != "" {
+		served := llm.RemoteServedModel()
+		if served != "" && !sameModel(served, dir) {
+			c.enqueue(map[string]string{"status": "switching server to " + filepath.Base(dir) + " (restarting, ~30s)…"})
+			if err := llm.SwapServerModel(dir); err != nil {
+				c.enqueue(map[string]string{"error": "server swap: " + err.Error()})
+				return
+			}
+		}
+	}
 
 	// (Re)build the agent when the model or tools flag changed.
 	if err := s.ensureAgent(c, dir, tools); err != nil {
@@ -565,6 +636,12 @@ func (s *webServer) handleTurn(ctx context.Context, c *wsClient, modelName strin
 	c.provider.SetDisplay(nil)
 	cancel()
 
+	// Surface the reasoning trace (thinking models) as its own frame so the
+	// client can render it collapsed/aside from the answer.
+	if t := chatmodel.ReasoningTrace(); t != "" {
+		c.enqueue(map[string]string{"reasoning": t})
+	}
+
 	// Surface guard stops and spirals so "the text just stopped" is
 	// explainable.
 	if chatmodel.LastMetrics.GuardReason != "" {
@@ -603,6 +680,9 @@ func (s *webServer) handleTurn(ctx context.Context, c *wsClient, modelName strin
 			if err != nil {
 				c.enqueue(map[string]string{"error": err.Error()})
 				return
+			}
+			if t := chatmodel.ReasoningTrace(); t != "" {
+				c.enqueue(map[string]string{"reasoning": t})
 			}
 			c.syncConversation(text)
 			c.enqueue(map[string]bool{"done": true})
@@ -721,8 +801,16 @@ func (s *webServer) handleModels(w http.ResponseWriter, r *http.Request) {
 	// download panel triggers (models:[] + default:"" is the panel's
 	// exact precondition). filepath.Base("") would be "." — a bogus
 	// entry that suppresses the panel.
+	//
+	// The default is architecture-aware: on the remote-inference path it is
+	// the model the llama.cpp server is actually serving (a GGUF basename),
+	// not the MLX dir ResolveModelDir would pick.
 	def := ""
-	if dir := paths.ResolveModelDir(); dir != "" {
+	if llm.RemoteInferenceActive() {
+		if served := llm.RemoteServedModel(); served != "" {
+			def = filepath.Base(served)
+		}
+	} else if dir := paths.ResolveModelDir(); dir != "" {
 		def = filepath.Base(dir)
 	}
 	names := chatmodel.AvailableModels()

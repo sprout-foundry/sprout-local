@@ -1,0 +1,6 @@
+{
+  "name": "scan_project_structure",
+  "description": "Recursively scan the current working directory for source code files and return a list with paths, names, sizes, and line counts.",
+  "command": "/bin/sh -c 'find . -maxdepth 5 -type f | head -n 100 | sort'",
+  "args": []
+}

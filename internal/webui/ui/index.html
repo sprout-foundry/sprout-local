@@ -171,6 +171,15 @@
       font-size: .82rem; color: var(--err); background: var(--err-soft);
       border: 1px solid var(--err); border-radius: 999px; padding: .3rem .9rem;
     }
+    .msg.reasoning .content {
+      font-size: .8rem; color: var(--sec); font-style: italic;
+      white-space: pre-wrap; border-left: 2px solid var(--border);
+      padding: .2rem .8rem; margin: .2rem 0; max-width: 90%;
+    }
+    .msg.reasoning summary {
+      cursor: pointer; font-size: .74rem; color: var(--sec);
+      text-transform: uppercase; letter-spacing: .05em; user-select: none;
+    }
     .divider { display: flex; align-items: center; gap: .8rem; color: var(--sec); font-size: .78rem; }
     .divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
     .metrics {
@@ -529,6 +538,24 @@
         el.querySelector('.content').innerHTML = render(raw);
         scrollDown(false);
       }
+      // Reasoning trace (thinking models): a collapsed block set apart
+      // from the answer. Collapsed by default so it stays out of the way.
+      function addReasoning(text) {
+        hideEmpty();
+        var el = document.createElement('div');
+        el.className = 'msg reasoning';
+        var d = document.createElement('details');
+        var s = document.createElement('summary');
+        s.textContent = 'reasoning';
+        var c = document.createElement('div');
+        c.className = 'content';
+        c.textContent = text;
+        d.appendChild(s); d.appendChild(c);
+        el.appendChild(d);
+        thread.appendChild(el);
+        scrollDown(false);
+        return el;
+      }
       // First real token arrived: replace the thinking dots with streamed
       // content (the streaming cursor takes over from CSS).
       function firstToken(el, raw) {
@@ -860,6 +887,10 @@
               }
               if (ctl.note !== undefined) {
                 addMessage('note', String(ctl.note));
+                return;
+              }
+              if (ctl.reasoning !== undefined) {
+                addReasoning(String(ctl.reasoning));
                 return;
               }
               if (ctl.status !== undefined) {

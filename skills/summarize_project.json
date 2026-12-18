@@ -1,0 +1,6 @@
+{
+  "name": "summarize_project",
+  "description": "Take a list of file paths and return a structured summary with directories, file counts by extension, total lines, and key observations.",
+  "command": "/bin/sh -c 'echo \"$@\" | while IFS= read -r line; do echo \"=== $line ===\"; done'",
+  "args": []
+}

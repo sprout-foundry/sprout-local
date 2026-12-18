@@ -300,6 +300,9 @@ func runChatTurn(st *replState, userLine string) error {
 	text, err := st.agent.RunStream(streamCtx, userLine)
 	printer.Close()
 	fmt.Println()
+	if t := chatmodel.ReasoningTrace(); t != "" {
+		fmt.Printf("%s%s%s\n", mdterm.AnsiGray, mdterm.AnsiStyle(t, mdterm.AnsiItalic), mdterm.AnsiReset)
+	}
 	fmt.Printf("%s%s%s\n", mdterm.AnsiGray, st.metricsLine(), mdterm.AnsiReset)
 
 	if err != nil {
@@ -318,6 +321,9 @@ func runChatTurn(st *replState, userLine string) error {
 			text, err = st.agent.RunStream(streamCtx, graceFinalQuery)
 			printer.Close()
 			fmt.Println()
+			if t := chatmodel.ReasoningTrace(); t != "" {
+				fmt.Printf("%s%s%s\n", mdterm.AnsiGray, mdterm.AnsiStyle(t, mdterm.AnsiItalic), mdterm.AnsiReset)
+			}
 			fmt.Printf("%s%s%s\n", mdterm.AnsiGray, st.metricsLine(), mdterm.AnsiReset)
 			if err != nil {
 				return err
@@ -427,7 +433,7 @@ func dispatchCommand(cmd, args string, st *replState) bool {
 	case "system":
 		handleSystemCommand(args, st)
 	case "model":
-		handleModelCommand(args, &st.model)
+		handleModelCommand(args, &st.model, st.ui.reader)
 		if st.model != "" {
 			st.rebuildAgent(true) // new model, history kept
 		}
@@ -514,6 +520,9 @@ func printHelp() {
 	fmt.Println("  /new, /clear     Start a new conversation (drops history, keeps system prompt)")
 	fmt.Println("  /system [text]   Show or set the system prompt")
 	fmt.Println("  /model [ref]     Show or switch the model (history is kept)")
+	fmt.Println("                   Bare /model opens an interactive picker")
+	fmt.Println("                   (arrow keys / type-to-filter; GGUF on the")
+	fmt.Println("                   server path, MLX dirs in-process)")
 	fmt.Println("  /models          List installed models (* marks the session model)")
 	fmt.Println("  /pull [name]     Download a catalog model, switch to it (bare /pull lists)")
 	fmt.Println("  /history         Show the conversation so far")

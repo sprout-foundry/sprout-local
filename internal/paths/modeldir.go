@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/sprout-foundry/sinter/llm"
 	"github.com/sprout-foundry/sinter/llm/catalog"
 
 	"github.com/sprout-foundry/sprout-local/internal/sysinfo"
@@ -95,6 +96,15 @@ func BestInstalledModel() string {
 //     see
 func ResolveModelDir() string {
 	if varName, envDir := ModelDirEnv(); envDir != "" {
+		// Architecture-aware: on the remote-inference path the server serves
+		// GGUF files, so a GGUF path is a valid override; otherwise the
+		// override must be an MLX-format model directory.
+		if llm.RemoteInferenceActive() {
+			if IsGGUFFile(envDir) {
+				return envDir
+			}
+			log.Fatalf("%s=%s is not a GGUF file (the llama.cpp server serves GGUF only)", varName, envDir)
+		}
 		if IsModelDir(envDir) {
 			return envDir
 		}

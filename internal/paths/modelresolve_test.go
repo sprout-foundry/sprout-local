@@ -6,6 +6,18 @@ import (
 	"testing"
 )
 
+// TestMain forces the in-process (non-remote) inference path for the whole
+// package. These tests build fake MLX model dirs and assert MLX resolution;
+// on a box with a live llama.cpp server (or Snapdragon X hardware)
+// RemoteInferenceActive would otherwise flip ResolveModelDir to the
+// GGUF/server branch and the MLX-dir assertions would fail. SINTER_NO_REMOTE
+// is the documented escape hatch sinter honors to force in-process
+// inference.
+func TestMain(m *testing.M) {
+	os.Setenv("SINTER_NO_REMOTE", "1")
+	os.Exit(m.Run())
+}
+
 // makeFakeModelDir creates a directory that passes IsModelDir (config.json
 // + tokenizer.json + a *.safetensors file). Returns the dir path.
 func makeFakeModelDir(t *testing.T, root, name string) string {

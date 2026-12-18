@@ -18,6 +18,8 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 // HomeDir returns the user's home directory, or "" when it cannot be
@@ -144,6 +146,72 @@ func FindModelDir(name string) string {
 	return ""
 }
 
+// GGUFRoots are the directories the llama.cpp launcher (~/dev/snap-x-llm/
+// llm.sh) serves GGUF models from: ~/dev/models and its downloads/
+// subdir. They sit outside the MLX model roots on purpose — GGUF is the
+// server path's format, MLX dirs are the in-process path's.
+func GGUFRoots() []string {
+	h := HomeDir()
+	if h == "" {
+		return nil
+	}
+	base := filepath.Join(h, "dev", "models")
+	return []string{base, filepath.Join(base, "downloads")}
+}
+
+// ListGGUFs scans GGUFRoots for *.gguf files and returns their basenames,
+// sorted, de-duplicated. This is the model set the remote-inference
+// (llama.cpp server) path can serve.
+func ListGGUFs() []string {
+	seen := map[string]bool{}
+	var names []string
+	for _, root := range GGUFRoots() {
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() || seen[e.Name()] {
+				continue
+			}
+			if strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
+				seen[e.Name()] = true
+				names = append(names, e.Name())
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// FindGGUF maps a reference to a GGUF file path. Accepted refs: an
+// absolute (or ~/) path to a .gguf file, a bare basename (matched against
+// every GGUFRoot), or an llm.sh short name (lfm3, qwen36, …) which is
+// returned as-is for the launcher to resolve. Returns "" when nothing
+// matches.
+func FindGGUF(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return ""
+	}
+	if ref == "~" || strings.HasPrefix(ref, "~/") {
+		ref = filepath.Join(HomeDir(), strings.TrimPrefix(strings.TrimPrefix(ref, "~"), "/"))
+	}
+	if filepath.IsAbs(ref) {
+		if IsGGUFFile(ref) {
+			return ref
+		}
+		return ""
+	}
+	for _, root := range GGUFRoots() {
+		cand := filepath.Join(root, ref)
+		if IsGGUFFile(cand) {
+			return cand
+		}
+	}
+	return ""
+}
+
 // SkillsDir is the skills directory: SPROUT_LOCAL_SKILLS_DIR, else
 // <StateRoot>/skills (default ~/.sprout-local/skills). Legacy compat:
 // when the new directory does not exist but the pre-migration
@@ -177,4 +245,16 @@ func IsModelDir(dir string) bool {
 	}
 	matches, _ := filepath.Glob(filepath.Join(dir, "*.safetensors"))
 	return len(matches) > 0
+}
+
+// IsGGUFFile reports whether path is a GGUF weights file (the format the
+// llama.cpp server — and with it the Snapdragon X remote-inference path —
+// serves). GGUF files live beside the MLX model dirs, typically under
+// ~/dev/models.
+func IsGGUFFile(path string) bool {
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() {
+		return false
+	}
+	return strings.HasSuffix(strings.ToLower(path), ".gguf")
 }

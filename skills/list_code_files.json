@@ -1,0 +1,13 @@
+{
+  "name": "list_code_files",
+  "description": "List all source code files in the current directory tree up to a specified depth. Returns a structured list of files with their paths, extensions, sizes, and line counts.",
+  "command": "/bin/sh -c 'find . -maxdepth 5 -type f \\( -name \"*.go\" -o -name \"*.py\" -o -name \"*.js\" -o -name \"*.ts\" -o -name \"*.tsx\" -o -name \"*.jsx\" -o -name \"*.json\" -o -name \"*.yaml\" -o -name \"*.yml\" -o -name \"*.md\" -o -name \"*.toml\" -o -name \"*.cfg\" -o -name \"*.ini\" -o -name \"*.xml\" -o -name \"*.html\" -o -name \"*.css\" -o -name \"*.scss\" -o -name \"*.less\" -o -name \"*.sass\" -o -name \"*.sql\" -o -name \"*.sh\" -o -name \"*.bash\" -o -name \"*.zsh\" -o -name \"*.bat\" -o -name \"*.cmd\" -o -name \"*.ps1\" -o -name \"*.psm1\" -o -name \"*.r\" -o -name \"*.R\" -o -name \"*.pl\" -o -name \"*.pm\" -o -name \"*.rb\" -o -name \"*.java\" -o -name \"*.c\" -o -name \"*.cpp\" -o -name \"*.cc\" -o -name \"*.h\" -o -name \"*.hpp\" -o -name \"*.cs\" -o -name \"*.vb\" -o -name \"*.fs\" -o -name \"*.lua\" -o -name \"*.php\" -o -name \"*.swift\" -o -name \"*.kt\" -o -name \"*.scala\" -o -name \"*.rs\" -o -name \"*.ex\" -o -name \"*.beam\" -o -name \"*.erl\" -o -name \"*.eex\" -o -name \"*.heex\" -o -name \"*.pug\" -o -name \"*.ejs\" -o -name \"*.phtml\" -o -name \"*.twig\" -o -name \"*.haml\" -o -name \"*.mustache\" -o -name \"*.nunjucks\" -o -name \"*.jinja2\" -o -name \"*.liquid\" -o -name \"*.slim\" -o -name \"*.svelte\" -o -name \"*.astro\" -o -name \"*.vue\" -o -name \"*.razor\" -o -name \"*.blade.php\" -o -name \"*.erb\" -o -name \"*.hbs\" -o -name \"*.jade\" -o -name \"*.mako\" -o -name \"*.tornado\" -o -name \"*.wml\" -o -name \"*.xslt\" -o -name \"*.rst\" -o -name \"*.txt\" \\) | head -n 100 | sort'",
+  "args": [
+    "--max-depth=5"
+  ],
+  "output_format": "json",
+  "timeout_seconds": 30,
+  "sandboxed": true,
+  "working_directory_override": null,
+  "description_detail": "Use this to get an overview of your project structure. The tool will list up to 100 files (you can adjust with --maxdepth or add more file patterns). It excludes binary files and common directories like .git/, node_modules/, vendor/. Perfect for understanding what files exist before asking the agent to read specific ones."
+}

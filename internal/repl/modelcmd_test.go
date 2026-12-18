@@ -11,6 +11,18 @@ import (
 	"github.com/sprout-foundry/sprout-local/internal/paths"
 )
 
+// TestMain forces the in-process (non-remote) inference path for the whole
+// package. These tests install fake MLX model dirs and assert the MLX
+// resolution path; on a box with a live llama.cpp server (or Snapdragon X
+// hardware) RemoteInferenceActive would otherwise flip model resolution to
+// the GGUF/server path and the assertions would see the machine's real GGUF
+// files instead of the test's temp dirs. SINTER_NO_REMOTE is the documented
+// escape hatch sinter honors to force in-process inference.
+func TestMain(m *testing.M) {
+	os.Setenv("SINTER_NO_REMOTE", "1")
+	os.Exit(m.Run())
+}
+
 // makeFakeModelDir creates a directory that passes isModelDir (config.json
 // + tokenizer.json + a *.safetensors file). Returns the dir path.
 func makeFakeModelDir(t *testing.T, root, name string) string {

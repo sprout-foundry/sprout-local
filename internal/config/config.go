@@ -51,7 +51,16 @@ const (
 	defaultCommandTimeout = 30
 	// defaultMaxTokens is the session generation token cap. Higher
 	// temperature/variety settings live with the engine (chatmodel).
-	defaultMaxTokens = 4096
+	//
+	// This cap covers the WHOLE generation — the thinking trace AND the
+	// answer together (the remote path maps it to llama.cpp's n_predict,
+	// which has no separate reasoning budget). Thinking is on by default,
+	// and a reasoning-heavy turn measurably burns ~600+ tokens on the trace
+	// alone before the answer starts, so a 4K cap truncated long answers.
+	// 8192 leaves room for a verbose trace plus a full answer while staying
+	// well under the server's 16K per-slot context. Override with
+	// SPROUT_LOCAL_MAX_TOKENS or -max-tokens.
+	defaultMaxTokens = 8192
 )
 
 var (

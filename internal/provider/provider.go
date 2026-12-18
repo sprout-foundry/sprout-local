@@ -34,9 +34,13 @@ import (
 	"github.com/sprout-foundry/sprout-local/internal/tools"
 )
 
-// contextWindow is qwen3.5-4b's max_position_embeddings. The template has
-// no true document mask, so this is also the practical ceiling; seed uses
-// it to schedule compaction.
+// contextWindow is the fallback context window when the model's real window
+// cannot be resolved (model fails to load). It is qwen3.5-4b's
+// max_position_embeddings; the template has no true document mask, so this is
+// also the practical ceiling for the in-process path. On the remote
+// (llama.cpp server) path the provider overrides this with the server's
+// actual per-slot n_ctx via chatmodel.ContextWindow, so seed compacts before
+// the server would truncate rather than after.
 const contextWindow = 262144
 
 // Provider implements core.Provider against a sinter model directory.
@@ -50,6 +54,10 @@ type Provider struct {
 	chatCount   int         // generations this turn (iteration boundary detection)
 	// protocolName caches the model's tool protocol ("qwen" or "minicpm5").
 	protocolName string
+	// ctxWindow caches the model's resolved context window (0 = not yet
+	// resolved). Resolved lazily on first Info() so the remote path reports
+	// the server's real per-slot n_ctx, not the hardcoded fallback.
+	ctxWindow int
 	// onIterationBoundary, when set, is called before each generation
 	// after the first in a multi-step turn — the web UI starts a new
 	// bubble per assistant message so tool chips interleave in order.
@@ -91,9 +99,26 @@ func (p *Provider) SetIterationBoundary(fn func()) { p.onIterationBoundary = fn 
 func (p *Provider) Info() core.ProviderInfo {
 	return core.ProviderInfo{
 		Model:           p.modelDir,
-		ContextSize:     contextWindow,
+		ContextSize:     p.contextSize(),
 		MaxOutputTokens: config.MaxTokens,
 	}
+}
+
+// contextSize resolves the model's real context window once and caches it.
+// On the remote (llama.cpp server) path this is the server's per-slot n_ctx
+// (e.g. 65536), so seed's compaction scheduler fires before the server would
+// truncate. Falls back to the hardcoded contextWindow only when the model
+// cannot be loaded at all.
+func (p *Provider) contextSize() int {
+	if p.ctxWindow > 0 {
+		return p.ctxWindow
+	}
+	if w := chatmodel.ContextWindow(p.modelDir); w > 0 {
+		p.ctxWindow = w
+	} else {
+		p.ctxWindow = contextWindow
+	}
+	return p.ctxWindow
 }
 
 // EstimateTokens approximates the rendered prompt size. The chat template
@@ -187,6 +212,14 @@ func (p *Provider) chat(ctx context.Context, req *core.ChatRequest, handler core
 	}
 
 	resp := p.responseFor(plain, calls)
+	// Surface the reasoning trace on seed's reasoning channel so the web
+	// UI / REPL can render it separately from the answer.
+	if trace := chatmodel.ReasoningTrace(); trace != "" && handler != nil {
+		handler.OnReasoning(trace)
+		if len(resp.Choices) > 0 {
+			resp.Choices[0].Message.ReasoningContent = trace
+		}
+	}
 	filter.close() // emit any held-back tail before flushing the display
 	if display != nil {
 		display.Close() // flush a trailing partial line

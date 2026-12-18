@@ -198,6 +198,24 @@ func trackMetrics(m TurnMetrics) {
 // CurrentTurnMetrics returns the accumulated per-turn stats.
 func CurrentTurnMetrics() TurnMetrics { return turnMetricsAcc }
 
+// LastReasoning holds the reasoning trace of the most recent generation
+// (the <think> block the model emitted before its answer), split out by
+// RunGeneration. For multi-step tool turns this is the final generation's
+// trace only. Empty when the model answered without thinking.
+var LastReasoning string
+
+// reasoningMu guards LastReasoning against concurrent turns (the web UI
+// serializes generations, but the REPL and one-shot paths do not share a
+// lock).
+var reasoningMu sync.Mutex
+
+// ReasoningTrace returns the last generation's reasoning trace.
+func ReasoningTrace() string {
+	reasoningMu.Lock()
+	defer reasoningMu.Unlock()
+	return LastReasoning
+}
+
 // TurnMetricsActive reports whether metric accumulation is on for this turn.
 func TurnMetricsActive() bool { return turnMetricsActive }
 
@@ -362,6 +380,20 @@ func IsModelLoaded(dir string) bool {
 	return ok
 }
 
+// ContextWindow returns the model's real context window for dir, in tokens.
+// On the remote (llama.cpp server) path this is the server's per-slot n_ctx
+// (read from /props), NOT a hardcoded guess — so seed's compaction scheduler
+// compacts before the server would truncate. Loads the model if not already
+// resident (the load cache makes repeat calls free). Falls back to 0 only if
+// the model cannot be loaded at all, letting the caller apply its own default.
+func ContextWindow(dir string) int {
+	m, err := LoadModelDir(dir)
+	if err != nil || m == nil {
+		return 0
+	}
+	return m.ContextLength()
+}
+
 // RunGeneration is the single generation core every surface goes through
 // (REPL via the seed provider, web UI, one-shot). One loop owns the
 // cross-cutting concerns that used to be copy-pasted three times: config,
@@ -386,6 +418,33 @@ func RunGeneration(
 
 	gctx, guard := newGenGuard(ctx)
 	var genTokens int
+	// The remote path now opens a thinking block (sinter remoteRenderChat),
+	// so the token stream carries the reasoning trace before the answer.
+	// Split it at the delta layer: the trace is stashed in LastReasoning
+	// (the provider forwards it to seed's reasoning channel), the answer
+	// alone to onDelta. Markers can split across deltas, so hold back a
+	// marker-sized tail.
+	const thinkOpen = "<think>"
+	const thinkClose = "</think>"
+	inThink := true // the prompt's open cue puts generation inside the trace
+	var hold string
+	var answer strings.Builder
+	var thinkTrace strings.Builder
+	emitAnswer := func(s string) {
+		if s == "" {
+			return
+		}
+		answer.WriteString(s)
+		if onDelta != nil {
+			onDelta(s)
+		}
+	}
+	feedThink := func(s string) {
+		if s == "" {
+			return
+		}
+		thinkTrace.WriteString(s)
+	}
 	start := time.Now()
 	genErr := m.Generate(gctx, rendered, cfg, func(id int) {
 		genTokens++
@@ -393,10 +452,47 @@ func RunGeneration(
 		if guard.feed(delta) {
 			return // guard fired: stop emitting; ctx cancel ends the loop
 		}
-		if onDelta != nil {
-			onDelta(delta)
+		hold += delta
+		for {
+			if inThink {
+				if i := strings.Index(hold, thinkClose); i >= 0 {
+					feedThink(hold[:i])
+					hold = hold[i+len(thinkClose):]
+					inThink = false
+					continue
+				}
+				if len(hold) > len(thinkClose) {
+					safe := len(hold) - len(thinkClose)
+					feedThink(hold[:safe])
+					hold = hold[safe:]
+				}
+				return
+			}
+			if i := strings.Index(hold, thinkOpen); i >= 0 {
+				emitAnswer(hold[:i])
+				hold = hold[i+len(thinkOpen):]
+				inThink = true
+				continue
+			}
+			if len(hold) > len(thinkOpen) {
+				safe := len(hold) - len(thinkOpen)
+				emitAnswer(hold[:safe])
+				hold = hold[safe:]
+			}
+			return
 		}
 	})
+	// Flush whatever the hold-back is still holding.
+	if hold != "" {
+		if inThink {
+			feedThink(hold)
+		} else {
+			emitAnswer(hold)
+		}
+	}
+	reasoningMu.Lock()
+	LastReasoning = thinkTrace.String()
+	reasoningMu.Unlock()
 	elapsed := time.Since(start)
 	promptTokens := len(m.TokenizerEncode(rendered))
 
@@ -420,7 +516,10 @@ func RunGeneration(
 		return HygieneAll(guard.text()), metrics, genErr
 	}
 
-	guardText := guard.text()
+	// The returned text is the answer only (the think block was split off
+	// above); the trace is stashed for the reasoning channel. HygieneAll is
+	// still applied as a safety net against stray markers.
+	guardText := answer.String()
 	text = HygieneAll(guardText)
 	if os.Getenv("SPROUT_LOCAL_RAW") == "1" {
 		if text == "" && genTokens > 0 {
