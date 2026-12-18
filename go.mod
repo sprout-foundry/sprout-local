@@ -2,7 +2,7 @@ module github.com/sprout-foundry/sprout-local
 
 go 1.26.0
 
-require github.com/sprout-foundry/sinter v0.7.0
+require github.com/sprout-foundry/sinter v0.11.0
 
 require golang.org/x/sys v0.51.0
 
@@ -13,4 +13,7 @@ require (
 	golang.org/x/term v0.49.0
 )
 
-require golang.org/x/text v0.42.0 // indirect
+require (
+	golang.org/x/image v0.46.0 // indirect
+	golang.org/x/text v0.42.0 // indirect
+)

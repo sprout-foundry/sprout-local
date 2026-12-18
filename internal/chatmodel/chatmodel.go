@@ -394,6 +394,93 @@ func ContextWindow(dir string) int {
 	return m.ContextLength()
 }
 
+// thinkSplitter splits a remote generation's decoded token stream into the
+// reasoning trace and the answer. The remote prompt opens a thinking block
+// (sinter remoteRenderChat appends "<|im_start|>assistant\n<think>\n"), so
+// generation starts inside the trace and the model emits "</think>" when it
+// is done reasoning. Markers can split across deltas, so a marker-sized tail
+// is held back until the next delta resolves it.
+//
+// inThink starts true to match the prompt's open cue. A re-opened "<think>"
+// in the answer flips back to trace mode so a second trace is not mislabeled.
+type thinkSplitter struct {
+	inThink bool
+	hold    string
+	answer  strings.Builder
+	trace   strings.Builder
+}
+
+const (
+	thinkOpen  = "<think>"
+	thinkClose = "</think>"
+)
+
+func newThinkSplitter() *thinkSplitter {
+	return &thinkSplitter{inThink: true}
+}
+
+// feed ingests one decoded delta, routing trace text to the trace builder
+// and answer text to the answer builder. Answer text is also streamed live
+// via onAnswer (mirroring the original per-delta onDelta) so the display
+// sees tokens as they are produced, not just at flush. Call flush after the
+// stream ends to emit any held-back marker-sized tail.
+func (s *thinkSplitter) feed(delta string, onAnswer func(string)) {
+	s.hold += delta
+	for {
+		if s.inThink {
+			if i := strings.Index(s.hold, thinkClose); i >= 0 {
+				s.trace.WriteString(s.hold[:i])
+				s.hold = s.hold[i+len(thinkClose):]
+				s.inThink = false
+				continue
+			}
+			if len(s.hold) > len(thinkClose) {
+				safe := len(s.hold) - len(thinkClose)
+				s.trace.WriteString(s.hold[:safe])
+				s.hold = s.hold[safe:]
+			}
+			return
+		}
+		if i := strings.Index(s.hold, thinkOpen); i >= 0 {
+			s.emitAnswer(s.hold[:i], onAnswer)
+			s.hold = s.hold[i+len(thinkOpen):]
+			s.inThink = true
+			continue
+		}
+		if len(s.hold) > len(thinkOpen) {
+			safe := len(s.hold) - len(thinkOpen)
+			s.emitAnswer(s.hold[:safe], onAnswer)
+			s.hold = s.hold[safe:]
+		}
+		return
+	}
+}
+
+// emitAnswer records answer text and streams it live.
+func (s *thinkSplitter) emitAnswer(text string, onAnswer func(string)) {
+	if text == "" {
+		return
+	}
+	s.answer.WriteString(text)
+	if onAnswer != nil {
+		onAnswer(text)
+	}
+}
+
+// flush emits whatever the hold-back is still holding. Trace text goes to
+// the trace builder; answer text goes to the answer builder AND is streamed
+// via onAnswer (so the live display sees the held-back tail too).
+func (s *thinkSplitter) flush(onAnswer func(string)) {
+	if s.hold == "" {
+		return
+	}
+	if s.inThink {
+		s.trace.WriteString(s.hold)
+	} else {
+		s.emitAnswer(s.hold, onAnswer)
+	}
+}
+
 // RunGeneration is the single generation core every surface goes through
 // (REPL via the seed provider, web UI, one-shot). One loop owns the
 // cross-cutting concerns that used to be copy-pasted three times: config,
@@ -422,28 +509,12 @@ func RunGeneration(
 	// so the token stream carries the reasoning trace before the answer.
 	// Split it at the delta layer: the trace is stashed in LastReasoning
 	// (the provider forwards it to seed's reasoning channel), the answer
-	// alone to onDelta. Markers can split across deltas, so hold back a
-	// marker-sized tail.
-	const thinkOpen = "<think>"
-	const thinkClose = "</think>"
-	inThink := true // the prompt's open cue puts generation inside the trace
-	var hold string
-	var answer strings.Builder
-	var thinkTrace strings.Builder
-	emitAnswer := func(s string) {
-		if s == "" {
-			return
-		}
-		answer.WriteString(s)
-		if onDelta != nil {
+	// alone to onDelta.
+	split := newThinkSplitter()
+	onAnswer := func(s string) {
+		if s != "" && onDelta != nil {
 			onDelta(s)
 		}
-	}
-	feedThink := func(s string) {
-		if s == "" {
-			return
-		}
-		thinkTrace.WriteString(s)
 	}
 	start := time.Now()
 	genErr := m.Generate(gctx, rendered, cfg, func(id int) {
@@ -452,46 +523,13 @@ func RunGeneration(
 		if guard.feed(delta) {
 			return // guard fired: stop emitting; ctx cancel ends the loop
 		}
-		hold += delta
-		for {
-			if inThink {
-				if i := strings.Index(hold, thinkClose); i >= 0 {
-					feedThink(hold[:i])
-					hold = hold[i+len(thinkClose):]
-					inThink = false
-					continue
-				}
-				if len(hold) > len(thinkClose) {
-					safe := len(hold) - len(thinkClose)
-					feedThink(hold[:safe])
-					hold = hold[safe:]
-				}
-				return
-			}
-			if i := strings.Index(hold, thinkOpen); i >= 0 {
-				emitAnswer(hold[:i])
-				hold = hold[i+len(thinkOpen):]
-				inThink = true
-				continue
-			}
-			if len(hold) > len(thinkOpen) {
-				safe := len(hold) - len(thinkOpen)
-				emitAnswer(hold[:safe])
-				hold = hold[safe:]
-			}
-			return
-		}
+		split.feed(delta, onAnswer)
 	})
-	// Flush whatever the hold-back is still holding.
-	if hold != "" {
-		if inThink {
-			feedThink(hold)
-		} else {
-			emitAnswer(hold)
-		}
-	}
+	// Flush whatever the hold-back is still holding. Answer text is streamed
+	// to onDelta like the inline deltas.
+	split.flush(onAnswer)
 	reasoningMu.Lock()
-	LastReasoning = thinkTrace.String()
+	LastReasoning = split.trace.String()
 	reasoningMu.Unlock()
 	elapsed := time.Since(start)
 	promptTokens := len(m.TokenizerEncode(rendered))
@@ -519,7 +557,7 @@ func RunGeneration(
 	// The returned text is the answer only (the think block was split off
 	// above); the trace is stashed for the reasoning channel. HygieneAll is
 	// still applied as a safety net against stray markers.
-	guardText := answer.String()
+	guardText := split.answer.String()
 	text = HygieneAll(guardText)
 	if os.Getenv("SPROUT_LOCAL_RAW") == "1" {
 		if text == "" && genTokens > 0 {
