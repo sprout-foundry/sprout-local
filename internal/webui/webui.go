@@ -117,7 +117,7 @@ func (s *webServer) ensureAgent(c *wsClient, modelDir string, wantTools bool) er
 	agent, err := core.NewAgent(core.Options{
 		Provider:       c.provider,
 		Executor:       executor,
-		SystemPrompt:   webSystemPrompt(wantTools),
+		SystemPrompt:   WebSystemPrompt(wantTools),
 		MaxIterations:  config.MaxToolSteps,
 		EventPublisher: &webEvents{c: c},
 		RetryConfig:    core.RetryConfig{MaxAttempts: 1},
@@ -135,7 +135,7 @@ func (s *webServer) ensureAgent(c *wsClient, modelDir string, wantTools bool) er
 	// The model just loaded (or is about to be needed): warm the exact
 	// system+tools prefix this agent will send, so the first turn on this
 	// configuration delta-prefills. No-op if the slot already matches.
-	go warmModel(modelDir, webSystemPrompt(wantTools), wantTools, executor)
+	go warmModel(modelDir, WebSystemPrompt(wantTools), wantTools, executor)
 	return nil
 }
 
@@ -175,7 +175,7 @@ func warmModel(modelDir, systemPrompt string, tools bool, executor core.ToolExec
 		toolsList = executor.GetTools()
 	}
 	for _, prefix := range warmPrefixesFor(m, modelDir, systemPrompt, toolsList) {
-		if err := m.WarmSystemPrefix(prefix); err != nil {
+		if err := chatmodel.WarmPrefix(m, prefix); err != nil {
 			log.Printf("warm: %v", err)
 		}
 	}
@@ -187,7 +187,7 @@ func warmModel(modelDir, systemPrompt string, tools bool, executor core.ToolExec
 // small models otherwise fall back to their pretrained "here's some code
 // to copy-paste" behavior for create/write asks, declining to use tools
 // that are actually available.
-func webSystemPrompt(tools bool) string {
+func WebSystemPrompt(tools bool) string {
 	env := config.EnvironmentContext()
 	if !tools {
 		return env

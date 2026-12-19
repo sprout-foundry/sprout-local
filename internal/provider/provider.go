@@ -194,6 +194,16 @@ func (p *Provider) chat(ctx context.Context, req *core.ChatRequest, handler core
 	text := chatmodel.HygieneAll(raw)
 	plain, calls := tools.ExtractToolCallsFor(text, p.protocol())
 	plain = strings.TrimSpace(plain)
+	if len(calls) == 0 {
+		// A model that never closed  may have emitted its tool calls
+		// inside the reasoning trace (which emptyAnswerFallback surfaces as
+		// the answer). Re-parse the trace so the calls still execute.
+		if trace := chatmodel.ReasoningTrace(); trace != "" {
+			if _, tc := tools.ExtractToolCallsFor(trace, p.protocol()); len(tc) > 0 {
+				calls = tc
+			}
+		}
+	}
 
 	// A guard stop or a plain-prose spiral is final: mid-word/looping text
 	// makes seed's truncation validator re-prompt the same spiral. Mark

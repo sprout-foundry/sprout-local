@@ -118,11 +118,14 @@ func ResolveModelDir() string {
 		}
 		log.Fatalf("%s=%s does not look like a model directory (need config.json + tokenizer.json + *.safetensors)", varName, envDir)
 	}
-	// Remote-inference path with no override: default to the preferred GGUF
-	// when it is installed, so the server-backed default is a real servable
-	// model rather than an MLX dir name the server cannot load. Falls
-	// through to the catalog/scan behavior when the preferred GGUF is absent.
+	// Remote-inference path with no override: the running server is the
+	// source of truth — it may serve a different model than the preferred
+	// default on disk. Fall back to the preferred GGUF, then the
+	// catalog/scan behavior.
 	if llm.RemoteInferenceActive() {
+		if served := llm.RemoteServedModel(); served != "" && IsGGUFFile(served) {
+			return served
+		}
 		if gguf := FindGGUF(preferredRemoteModel); gguf != "" {
 			return gguf
 		}

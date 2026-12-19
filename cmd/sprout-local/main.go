@@ -91,21 +91,6 @@ func main() {
 		log.Printf("loaded %d skill%s from %s", n, tools.Plural(n), paths.SkillsDir())
 	}
 
-	// -serve: warm the default model's system+tools prefix in the
-	// background so the first web turn delta-prefills instead of paying
-	// the full prefill. Loading the weights is the cost; the server was
-	// going to do it on first request anyway.
-	if *flagServe {
-		executor := core.ToolExecutor(core.NoopExecutor)
-		if config.ToolsRequested {
-			executor = tools.NewToolExecutor(nil)
-		}
-		dir := paths.ResolveModelDir()
-		if dir != "" {
-			go webui.Warm(dir, config.EffectiveSystemPrompt(*flagSystem), config.ToolsRequested, executor)
-		}
-	}
-
 	// -pull: fetch the model first, then drop into normal startup with the
 	// new model selected. A bare -pull lists the catalog and exits.
 	if *flagPull {
@@ -132,9 +117,26 @@ func main() {
 	if *flagModelDir != "" {
 		os.Setenv("SPROUT_LOCAL_MODEL_DIR", *flagModelDir)
 	}
+
+	// warmPrefix prefills the static system+tools prefix in the background
+	// so a session's first turn delta-prefills instead of paying the full
+	// prefill. systemPrompt must match the prompt the surface sends.
+	warmPrefix := func(systemPrompt string) {
+		dir := paths.ResolveModelDir()
+		if dir == "" {
+			return
+		}
+		executor := core.ToolExecutor(core.NoopExecutor)
+		if config.ToolsRequested {
+			executor = tools.NewToolExecutor(nil)
+		}
+		go webui.Warm(dir, systemPrompt, config.ToolsRequested, executor)
+	}
+
 	// -serve: host the embedded web UI + WebSocket API. Session logging is
 	// REPL-only, so this path never touches the session log.
 	if *flagServe {
+		warmPrefix(webui.WebSystemPrompt(config.ToolsRequested))
 		webui.Serve(*flagAddr)
 		return
 	}
@@ -175,6 +177,9 @@ func main() {
 		return
 	}
 
+	if replMode {
+		warmPrefix(config.EffectiveSystemPrompt(*flagSystem))
+	}
 	repl.Run(engine, modelPath, *flagSystem)
 }
 

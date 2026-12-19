@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/sprout-foundry/sinter/llm"
 
@@ -142,12 +141,17 @@ type TurnMetrics struct {
 	GuardReason  string // non-empty when the generation guard stopped it
 }
 
-// TPS returns generation tokens per second (0 when no time elapsed).
+// TPS returns generation tokens per second over the decode window (prefill
+// wall time excluded when known); 0 when no time elapsed.
 func (t TurnMetrics) TPS() float64 {
-	if t.GenMs <= 0 {
+	ms := t.GenMs
+	if t.PromptMs > 0 && t.PromptMs < ms {
+		ms -= t.PromptMs
+	}
+	if ms <= 0 {
 		return 0
 	}
-	return float64(t.GenTokens) / (float64(t.GenMs) / 1000)
+	return float64(t.GenTokens) / (float64(ms) / 1000)
 }
 
 // PP returns prompt tokens per second from sinter's reported prefill wall
@@ -306,15 +310,24 @@ func IsSpiral(text string) bool {
 	if len(norm) < probeLen*minCount {
 		return false
 	}
-	probe := norm[len(norm)-probeLen:]
-	count := strings.Count(norm, probe)
-	if count < minCount {
-		return false
+	
+	// Look for repeating patterns throughout the text, not just at the end
+	// Check multiple potential probes:
+	for i := len(norm) - 2*probeLen; i >= 0; i -= probeLen/2 {
+		if i+probeLen > len(norm) {
+			continue
+		}
+		probe := norm[i : i+probeLen]
+		count := strings.Count(norm, probe)
+		if count >= minCount {
+			covered := count * probeLen
+			// Require repeats to dominate the text
+			if covered*2 > len(norm) {
+				return true
+			}
+		}
 	}
-	// Require the repeats to dominate the prose (not merely appear): a
-	// refrain at the end of an otherwise varied answer passes.
-	covered := count * probeLen
-	return covered*2 > len(norm)
+	return false
 }
 
 // normalizeForLoopCheck collapses runs of whitespace to single spaces so
@@ -599,27 +612,17 @@ func emptyAnswerFallback(answer, trace string, genTokens int) string {
 	if t == "" {
 		return answer
 	}
-	const fallbackChars = 2000
-	if len(t) > fallbackChars {
-		t = t[len(t)-fallbackChars:]
-		// Drop a partial first line so the fallback does not start
-		// mid-word; keep at most a short lead-in before giving up.
-		if i := strings.Index(t, "\n"); i >= 0 && i < 200 {
-			t = t[i+1:]
-		}
-		// The byte slice may start mid-rune; walk forward to the first
-		// rune boundary so the tail is valid UTF-8.
-		for _, r := range t {
-			if r == utf8.RuneError {
-				if _, size := utf8.DecodeRuneInString(t); size > 0 {
-					t = t[size:]
-					continue
-				}
-			}
-			break
-		}
+	// A model that never closed  may still have emitted its tool calls
+	// inside the trace. Return the trace unprefixed so the provider's
+	// tool-call parser can recover the calls — a note prefix would only
+	// poison the parse, and truncating would cut the calls off.
+	if strings.Contains(t, "<tool_call>") || strings.Contains(t, "<function") {
+		return t
 	}
-	return "*(the model did not finish its answer — showing the end of its reasoning)*\n\n" + t
+	// No tool calls in the trace: a short honest marker beats a 2000-char
+	// rambling tail, which seed's repetitive-response guard would flag and
+	// turn into a re-answer spiral.
+	return "(the model rambled in its reasoning trace and never produced an answer)"
 }
 
 // HygieneAll is the full post-generation cleanup pass (mirrors gmitllm):

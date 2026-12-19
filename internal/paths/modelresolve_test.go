@@ -1,6 +1,8 @@
 package paths
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -60,6 +62,37 @@ func TestResolveModelDirEnvOrder(t *testing.T) {
 	t.Setenv("LOCAL_MODEL_DIR", "")
 	if got := ResolveModelDir(); got != rootTuned {
 		t.Errorf("scanned root: got %q, want %q", got, rootTuned)
+	}
+}
+
+// TestResolveModelDirPrefersServedRemoteModel: with a llama.cpp server up,
+// the server's served model wins over the on-disk preferred default.
+func TestResolveModelDirPrefersServedRemoteModel(t *testing.T) {
+	t.Setenv("SINTER_NO_REMOTE", "")
+	root := t.TempDir()
+	gguf := filepath.Join(root, "Served-9B-Q4_K_M.gguf")
+	if err := os.WriteFile(gguf, []byte("GGUF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			w.WriteHeader(http.StatusOK)
+		case "/props":
+			_, _ = w.Write([]byte(`{"model_path":"` + gguf + `"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("SINTER_LLM_URL", srv.URL)
+	t.Setenv("SPROUT_LOCAL_MODEL_DIR", "")
+	t.Setenv("LOCAL_MODEL_DIR", "")
+	t.Setenv("SPROUT_LOCAL_STATE_ROOT", t.TempDir())
+	t.Setenv(SharedModelRootsEnv, t.TempDir())
+
+	if got := ResolveModelDir(); got != gguf {
+		t.Errorf("ResolveModelDir() = %q, want served %q", got, gguf)
 	}
 }
 
