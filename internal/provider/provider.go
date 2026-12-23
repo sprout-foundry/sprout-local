@@ -50,6 +50,7 @@ const contextWindow = 262144
 type Provider struct {
 	modelDir    string
 	display     func(string)
+	trace       TraceDisplay
 	displayMode mdterm.Mode // styled (terminal) or raw (web socket)
 	chatCount   int         // generations this turn (iteration boundary detection)
 	// protocolName caches the model's tool protocol ("qwen" or "minicpm5").
@@ -80,6 +81,16 @@ func (p *Provider) protocol() string {
 
 // SetDisplay wires (or clears, nil) the terminal delta sink.
 func (p *Provider) SetDisplay(fn func(string)) { p.display = fn }
+
+// TraceDisplay shows the reasoning trace live. End is called when the
+// answer starts and when the generation ends, so it must tolerate repeats.
+type TraceDisplay interface {
+	Trace(delta string)
+	End()
+}
+
+// SetTraceDisplay wires (or clears, nil) the live reasoning-trace sink.
+func (p *Provider) SetTraceDisplay(t TraceDisplay) { p.trace = t }
 
 // SetDisplayMode picks the rendering for the display sink: mdterm.Styled
 // for terminals (markdown → ANSI), mdterm.Raw for consumers that take
@@ -184,9 +195,19 @@ func (p *Provider) chat(ctx context.Context, req *core.ChatRequest, handler core
 		return nil, err
 	}
 
-	raw, _, err := chatmodel.RunGeneration(ctx, m, p.modelDir, msgs, func(delta string) {
+	var onTrace func(string)
+	if p.trace != nil {
+		onTrace = p.trace.Trace
+	}
+	raw, _, err := chatmodel.RunGenerationWithTrace(ctx, m, p.modelDir, msgs, func(delta string) {
+		if p.trace != nil {
+			p.trace.End()
+		}
 		filter.write(delta)
-	})
+	}, onTrace)
+	if p.trace != nil {
+		p.trace.End()
+	}
 	if err != nil {
 		return nil, err
 	}

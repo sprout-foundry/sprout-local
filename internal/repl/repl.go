@@ -289,6 +289,8 @@ func runChatTurn(st *replState, userLine string) error {
 	printer := mdterm.StdoutPrinter()
 	st.provider.SetDisplay(printer.WriteDelta)
 	defer st.provider.SetDisplay(nil)
+	st.provider.SetTraceDisplay(&tracePrinter{w: os.Stdout})
+	defer st.provider.SetTraceDisplay(nil)
 
 	chatmodel.StartTurnMetrics()
 	fmt.Println() // blank line before the response
@@ -300,9 +302,6 @@ func runChatTurn(st *replState, userLine string) error {
 	text, err := st.agent.RunStream(streamCtx, userLine)
 	printer.Close()
 	fmt.Println()
-	if t := chatmodel.ReasoningTrace(); t != "" {
-		fmt.Printf("%s%s%s\n", mdterm.AnsiGray, mdterm.AnsiStyle(t, mdterm.AnsiItalic), mdterm.AnsiReset)
-	}
 	fmt.Printf("%s%s%s\n", mdterm.AnsiGray, st.metricsLine(), mdterm.AnsiReset)
 
 	if err != nil {
@@ -321,9 +320,6 @@ func runChatTurn(st *replState, userLine string) error {
 			text, err = st.agent.RunStream(streamCtx, graceFinalQuery)
 			printer.Close()
 			fmt.Println()
-			if t := chatmodel.ReasoningTrace(); t != "" {
-				fmt.Printf("%s%s%s\n", mdterm.AnsiGray, mdterm.AnsiStyle(t, mdterm.AnsiItalic), mdterm.AnsiReset)
-			}
 			fmt.Printf("%s%s%s\n", mdterm.AnsiGray, st.metricsLine(), mdterm.AnsiReset)
 			if err != nil {
 				return err

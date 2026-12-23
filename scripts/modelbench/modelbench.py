@@ -51,8 +51,8 @@ MODELS = {
 OPT_IN = {"qwen36-35b-q4"}
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-# The REPL prints reasoning in grey italics after the answer; graders must not see it.
-REASONING = re.compile(r"\x1b\[90m\x1b\[3m.*?\x1b\[0m\x1b\[0m", re.S)
+# The REPL prints reasoning in grey italics; graders must not see it.
+REASONING = re.compile(r"\x1b\[90m\x1b\[3m.*?\x1b\[0m", re.S)
 
 
 # ---------------------------------------------------------------- speed

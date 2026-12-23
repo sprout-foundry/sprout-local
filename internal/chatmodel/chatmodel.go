@@ -429,6 +429,7 @@ type thinkSplitter struct {
 	hold    string
 	answer  strings.Builder
 	trace   strings.Builder
+	onTrace func(string) // optional live stream of trace text
 }
 
 const (
@@ -456,14 +457,14 @@ func (s *thinkSplitter) feed(delta string, onAnswer func(string)) {
 	for {
 		if s.inThink {
 			if i := strings.Index(s.hold, thinkClose); i >= 0 {
-				s.trace.WriteString(s.hold[:i])
+				s.writeTrace(s.hold[:i])
 				s.hold = s.hold[i+len(thinkClose):]
 				s.inThink = false
 				continue
 			}
 			if len(s.hold) > len(thinkClose) {
 				safe := len(s.hold) - len(thinkClose)
-				s.trace.WriteString(s.hold[:safe])
+				s.writeTrace(s.hold[:safe])
 				s.hold = s.hold[safe:]
 			}
 			return
@@ -480,6 +481,16 @@ func (s *thinkSplitter) feed(delta string, onAnswer func(string)) {
 			s.hold = s.hold[safe:]
 		}
 		return
+	}
+}
+
+func (s *thinkSplitter) writeTrace(text string) {
+	if text == "" {
+		return
+	}
+	s.trace.WriteString(text)
+	if s.onTrace != nil {
+		s.onTrace(text)
 	}
 }
 
@@ -502,7 +513,7 @@ func (s *thinkSplitter) flush(onAnswer func(string)) {
 		return
 	}
 	if s.inThink {
-		s.trace.WriteString(s.hold)
+		s.writeTrace(s.hold)
 	} else {
 		s.emitAnswer(s.hold, onAnswer)
 	}
@@ -523,6 +534,19 @@ func RunGeneration(
 	messages []llm.ChatMessage,
 	onDelta func(string),
 ) (text string, metrics TurnMetrics, err error) {
+	return RunGenerationWithTrace(ctx, m, rawModelDir, messages, onDelta, nil)
+}
+
+// RunGenerationWithTrace is RunGeneration that also streams reasoning-trace
+// text to onTrace as it is generated (may be nil).
+func RunGenerationWithTrace(
+	ctx context.Context,
+	m *llm.Model,
+	rawModelDir string,
+	messages []llm.ChatMessage,
+	onDelta func(string),
+	onTrace func(string),
+) (text string, metrics TurnMetrics, err error) {
 	rendered := m.FormatChat(messages)
 	if config.Thinking {
 		rendered = m.FormatChatThinking(messages, true)
@@ -540,6 +564,7 @@ func RunGeneration(
 	// stashed in LastReasoning (the provider forwards it to seed's reasoning
 	// channel), the answer alone goes to onDelta.
 	split := newThinkSplitter(promptOpensThink(rendered))
+	split.onTrace = onTrace
 	onAnswer := func(s string) {
 		if s != "" && onDelta != nil {
 			onDelta(s)
