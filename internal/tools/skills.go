@@ -120,15 +120,24 @@ func activeToolSpecs() []ToolSpec {
 	return specs
 }
 
-// runSkillCommand executes a skill's fixed command line (same gate rules
-// as run_command: no shell, no metacharacters, timeout).
+// skillDenyNames are the characters refused in skill arguments, by name.
+var skillDenyNames = map[rune]string{
+	';':  "command chaining (;)",
+	'`':  "command substitution (backticks)",
+	'$':  "variable expansion ($)",
+	'\n': "newline",
+	'\r': "newline",
+}
+
+// runSkillCommand executes a skill's fixed command line: no shell, no
+// metacharacters, timeout.
 func runSkillCommand(ctx context.Context, s skill) (string, error) {
 	// Skills are user-installed fixed command lines — no per-call prompt.
 	// They run shell-free (exec argv, no /bin/sh), so substitution
-	// characters are refused up front, same as yolo-mode run_command.
+	// characters are refused up front.
 	for _, a := range append([]string{s.Command}, s.Args...) {
 		for _, r := range a {
-			if name, bad := commandDenyNames[r]; bad {
+			if name, bad := skillDenyNames[r]; bad {
 				return "", fmt.Errorf("skill %s: refusing argument with %s", s.Name, name)
 			}
 		}

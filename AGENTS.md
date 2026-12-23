@@ -80,6 +80,7 @@ sprout-local -p "question"    # one-shot: stream response and exit
 sprout-local -s "prompt"      # set a session system prompt
 sprout-local -m <model-dir>   # override the model directory
 sprout-local -tools on        # tool calling this session (on|off|yolo; default from tools.json, on when unset)
+sprout-local -thinking on     # reasoning mode (off by default; SPROUT_LOCAL_THINKING)
 sprout-local -max-steps 12    # tool round-trips per turn (default 100)
 sprout-local -no-log          # disable session logging
 sprout-local -pull            # list downloadable catalog models (RAM-tier annotated)
@@ -145,7 +146,7 @@ State layout (all under `~/.sprout-local/`, moved by
 - `defaultToolResultCap = 6000` — per-tool-result characters fed to the model (`SPROUT_LOCAL_TOOL_RESULT_CAP`)
 - `defaultCommandTimeout = 30` — run_command timeout seconds (`SPROUT_LOCAL_COMMAND_TIMEOUT`)
 - `historyLimit = 200` — web-UI history cap; the REPL uses seed compaction instead
-- Tool sandbox: file tools stay under cwd + `/tmp`/`$TMPDIR`; run_command runs under `/bin/sh` when confirmed, shell-free with substitution chars refused in yolo; 30s default timeout
+- Tool sandbox: file tools stay under cwd + `/tmp`/`$TMPDIR`; run_command runs under `/bin/sh` when confirmed, through the shell-free pipeline runner in yolo; 30s default timeout
 
 ## Testing
 
@@ -179,7 +180,7 @@ repo vendors nothing).
 - **In-process streaming** — sinter's `Generate` takes an onToken callback; each token is decoded and streamed through a filter that suppresses `<tool_call>` markup, while the parsed clean text enters seed state and logs.
 - **Full re-render per turn** — the entire message list goes through `FormatChat` each turn; sinter's prefix caching makes repeat prefixes cheap.
 - **Tools default on, choice persisted** — tools are the common case for "help me with my machine"; seed never mentions tools unless the executor is attached, so off sessions cost nothing. The on/off/yolo choice persists in `<stateRoot>/tools.json` (`-tools` overrides once at launch). Off still means `NoopExecutor`, so the model never sees the tool prompt.
-- **run_command speaks real shell when confirmed** — confirmed commands run under `/bin/sh` (pipes and quoting work; the y/N confirm of the literal command is the consent gate). `yolo` mode skips the shell: exec argv split with `; \` $` and newlines refused — no per-command approval there, so substitution stays off the table. Skills run shell-free too.
+- **run_command speaks real shell when confirmed** — confirmed commands run under `/bin/sh` (pipes and quoting work; the y/N confirm of the literal command is the consent gate). `yolo` mode skips the shell: `shellfree.go` parses quotes, `|` pipelines, globs and `2>/dev/null` itself and execs each stage directly, refusing chaining (`; && || &`), file redirects, `$`/backtick expansion, newlines and shell binaries — no per-command approval there, so nothing reaches a shell. Skills run shell-free with a fixed argv.
 - **Budget with a grace leg** — tool round-trips default to 8 (`-max-steps` / `SPROUT_LOCAL_MAX_STEPS`); when the budget runs out, the REPL and web UI send one forced no-tools "answer now" turn instead of aborting with `ErrMaxIterations`.
 - **Machine context in every system prompt** — OS, arch, shell, and cwd are appended (`environmentContext`), so small models stop guessing `ip addr` on macOS. `-s` text and the env note travel together.
 - **Session logs** — every exchange appends to `~/.sprout-local/sessions/`, so scrollback survives terminal loss.

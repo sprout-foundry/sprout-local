@@ -105,12 +105,13 @@ var toolRegistry = []ToolSpec{
 	},
 	{
 		Name: "run_command",
-		Description: "Run one shell command via /bin/sh and return stdout+stderr combined. " +
-			"Pipes and quoted arguments work when the user confirms the command, e.g. `ifconfig | grep inet`. " +
-			"For quick lookups (ls, cat, grep, git status, ifconfig, …). " +
-			"Chaining with ; & && || and file redirects (>, >>, <, <<) are not available — " +
-			"stderr is captured automatically, so no 2>/dev/null is needed. " +
-			"Requires user confirmation at runtime.",
+		Description: "Run one command or pipeline and return stdout+stderr combined. " +
+			"Pipes, quotes and globs work, e.g. `find internal -name '*.go' | wc -l`. " +
+			"For quick lookups (ls, cat, grep, find, wc, git status, ifconfig, …). " +
+			"Chaining (; && || &), file redirects (> >> <) and $ expansion are not available: " +
+			"run one command per call, and use write_file to save output. " +
+			"stderr is captured automatically; 2>/dev/null discards it. " +
+			"May require user confirmation at runtime.",
 		Parameters: []ToolParam{
 			{Name: "command", TypeName: "string", Description: "The shell command line", Required: true},
 		},
@@ -985,27 +986,12 @@ func toolRunFileInfo(ctx context.Context, args map[string]string) (string, error
 	}
 }
 
-// commandDenyChars are the characters refused in yolo mode (no per-command
-// user approval there, so command chaining and substitution stay off the
-// table). The interactive mode runs the command under /bin/sh after an
-// explicit y/N confirm — the confirmed literal text is the consent, and
-// pipes/quotes are exactly what make lookups useful.
-const commandDenyChars = ";`$\n\r"
-
-// commandDenyNames maps each denied rune to its plain name for the error.
-var commandDenyNames = map[rune]string{
-	';':  "command chaining (;)",
-	'`':  "command substitution (backticks)",
-	'$':  "variable expansion ($)",
-	'\n': "newline",
-	'\r': "newline",
-}
-
 // toolRunCommand runs the command. Confirmation is owned by the seed
 // executor (UI.Confirm or the yolo bypass) — this function just executes.
-// Interactive (confirmed) runs go through /bin/sh so pipes and quoting
-// work; yolo runs skip the shell and stay single-command (exec argv split,
-// the characters above refused up front).
+// Confirmed runs go through /bin/sh: the confirmed literal text is the
+// consent. Yolo runs have no per-command approval, so they skip the shell
+// (parseShellFree): pipes, quotes and globs, but no chaining, redirects or
+// expansion.
 func toolRunCommand(ctx context.Context, args map[string]string) (string, error) {
 	cmdline := strings.TrimSpace(args["command"])
 	if cmdline == "" {
@@ -1014,22 +1000,19 @@ func toolRunCommand(ctx context.Context, args map[string]string) (string, error)
 	ctx, cancel := context.WithTimeout(ctx, config.CommandTimeout)
 	defer cancel()
 
-	var cmd *exec.Cmd
+	var out []byte
+	var err error
 	if config.ToolSafetyBypass {
-		for _, r := range cmdline {
-			if name, bad := commandDenyNames[r]; bad {
-				return "", fmt.Errorf("refusing %s in yolo mode — run one simple command (e.g. %q)",
-					name, strings.Fields(cmdline)[0])
-			}
+		stages, perr := parseShellFree(cmdline, cwd())
+		if perr != nil {
+			return "", perr
 		}
-		fields := strings.Fields(cmdline)
-		cmd = exec.CommandContext(ctx, fields[0], fields[1:]...)
+		out, err = runShellFree(ctx, stages, cwd())
 	} else {
-		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", cmdline)
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", cmdline)
+		cmd.Dir = cwd()
+		out, err = cmd.CombinedOutput()
 	}
-
-	cmd.Dir = cwd()
-	out, err := cmd.CombinedOutput()
 	s := strings.TrimRight(string(out), "\n")
 	if len(s) > config.ToolResultCap {
 		s = s[:config.ToolResultCap] + "\n…[truncated]"
