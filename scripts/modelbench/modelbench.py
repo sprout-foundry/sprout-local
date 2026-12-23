@@ -51,13 +51,15 @@ MODELS = {
 OPT_IN = {"qwen36-35b-q4"}
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# The REPL prints reasoning in grey italics after the answer; graders must not see it.
+REASONING = re.compile(r"\x1b\[90m\x1b\[3m.*?\x1b\[0m\x1b\[0m", re.S)
 
 
 # ---------------------------------------------------------------- speed
 
 
 def speed_configs(model_id):
-    cfgs = [{"backend": "cpu", "threads": t, "fa": fa} for t in (6, 8, 10, 12) for fa in ("off", "on")]
+    cfgs = [{"backend": "cpu", "threads": t, "fa": fa} for t in (4, 6, 8, 10, 12) for fa in ("off", "on")]
     if not model_id.startswith("qwen36-35b"):
         cfgs.append({"backend": "vulkan", "threads": 4, "fa": "off"})
     return cfgs
@@ -245,7 +247,7 @@ SEED_TROUBLE = re.compile(r"repetitive|consecutive blank|blank or repetitive|Bla
 
 
 def parse_turns(raw):
-    text = ANSI.sub("", raw)
+    text = ANSI.sub("", REASONING.sub("", raw))
     parts = text.split(">>> ")
     turns = []
     for seg in parts[1:]:
