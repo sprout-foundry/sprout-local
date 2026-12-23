@@ -2,6 +2,10 @@ github.com/gorilla/websocket v1.5.3 h1:saDtZ6Pbx/0u+bgYQ3q96pZgCzfhKXGPqt7kZ72aN
 github.com/gorilla/websocket v1.5.3/go.mod h1:YR8l580nyteQvAITg2hZ9XVh4b55+EU/adAjf1fMHhE=
 github.com/sprout-foundry/seed v1.4.1 h1:wJI1L30AWfs5O3QAtalS1j+4ZgsdTlRul5vos9tlpt8=
 github.com/sprout-foundry/seed v1.4.1/go.mod h1:pmi/FFipp9juUY2LnHwhuejGtwbiQa581u/6wTFIxCU=
+github.com/sprout-foundry/seed v1.12.1 h1:vIcX1scnZGDHdZ/js2LNomX5ls2ljo9p6kqgEiydXNw=
+github.com/sprout-foundry/seed v1.12.1/go.mod h1:pmi/FFipp9juUY2LnHwhuejGtwbiQa581u/6wTFIxCU=
+github.com/sprout-foundry/seed v1.12.6 h1:fUsKy0OcxBc70YEbS7hWBL/zAjOlqfMkKKuXcQBQ0JY=
+github.com/sprout-foundry/seed v1.12.6/go.mod h1:pmi/FFipp9juUY2LnHwhuejGtwbiQa581u/6wTFIxCU=
 github.com/sprout-foundry/sinter v0.11.1 h1:cXom7oY3HdVKntBRPG04sM6/tZSlEg1UwuZfUtH0FSA=
 github.com/sprout-foundry/sinter v0.11.1/go.mod h1:yhD1ZvfyrP757AYutliNVpx9ihk2FtE9Uuds5UtIF7I=
 golang.org/x/image v0.46.0 h1:b1+oYj0Jbp6K5MDT4i4/eZpYlk3V8SJhhDKh6LBHAyQ=
