@@ -307,29 +307,66 @@ func renderSeedMessages(msgs []core.Message) []llm.ChatMessage {
 }
 
 // renderSeedMessagesFor is renderSeedMessages with an explicit protocol.
+// Follows chat_template.jinja: an assistant turn keeps its prose and every
+// tool call ("\n\n" before the first call when prose precedes it, "\n"
+// between calls), and consecutive tool results share one user turn.
 func renderSeedMessagesFor(msgs []core.Message, protocol string) []llm.ChatMessage {
 	out := make([]llm.ChatMessage, 0, len(msgs)+2)
+	prevTool := false
 	for _, m := range msgs {
+		isTool := m.Role == "tool"
 		switch m.Role {
 		case "system":
 			out = append(out, llm.ChatMessage{Role: "system", Content: m.Content})
 		case "user":
 			out = append(out, llm.ChatMessage{Role: "user", Content: m.Content})
 		case "assistant":
-			content := m.Content
-			for i, tc := range m.ToolCalls {
-				var args map[string]string
-				json.Unmarshal([]byte(tc.Function.Arguments), &args)
-				content = renderToolCallTextFor(tc.Function.Name, args, i == 0 && strings.TrimSpace(content) != "", protocol)
+			var sb strings.Builder
+			hasProse := strings.TrimSpace(m.Content) != ""
+			if hasProse || len(m.ToolCalls) == 0 {
+				sb.WriteString(m.Content)
 			}
-			out = append(out, llm.ChatMessage{Role: "assistant", Content: content})
+			for i, tc := range m.ToolCalls {
+				if i > 0 {
+					sb.WriteString("\n")
+				}
+				args := toolCallArgs(tc.Function.Arguments)
+				sb.WriteString(renderToolCallTextFor(tc.Function.Name, args, i == 0 && hasProse, protocol))
+			}
+			out = append(out, llm.ChatMessage{Role: "assistant", Content: sb.String()})
 		case "tool":
-			out = tools.AppendToolResult(out, m.Content)
+			if prevTool && len(out) > 0 {
+				out[len(out)-1].Content += "\n" + tools.ToolResponseBlock(m.Content)
+			} else {
+				out = tools.AppendToolResult(out, m.Content)
+			}
 		}
+		prevTool = isTool
 	}
 	// A turn ending in tool results leaves the model's turn open; the
 	// template's generation cue (appended by sinter's FormatChat) closes it.
 	return out
+}
+
+// toolCallArgs decodes a call's JSON arguments into the string form the
+// markup renders. Non-string values (a normalizer may coerce types) are
+// rendered as JSON, as the template's tojson does, instead of failing the
+// whole decode and dropping every parameter.
+func toolCallArgs(raw string) map[string]string {
+	var vals map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &vals); err != nil {
+		return nil
+	}
+	args := make(map[string]string, len(vals))
+	for k, v := range vals {
+		var s string
+		if err := json.Unmarshal(v, &s); err == nil {
+			args[k] = s
+		} else {
+			args[k] = string(v)
+		}
+	}
+	return args
 }
 
 // renderToolCallTextFor renders one tool call in the protocol's native markup.

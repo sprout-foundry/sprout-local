@@ -182,20 +182,22 @@ func RenderToolCallText(name string, args map[string]string, afterContent bool) 
 		sb.WriteString("\n\n")
 	}
 	sb.WriteString("<tool_call>\n<function=" + name + ">\n")
-	for k, v := range args {
-		sb.WriteString("<parameter=" + k + ">\n" + v + "\n</parameter>\n")
+	for _, k := range sortedArgKeys(args) {
+		sb.WriteString("<parameter=" + k + ">\n" + args[k] + "\n</parameter>\n")
 	}
 	sb.WriteString("</function>\n</tool_call>")
 	return sb.String()
 }
 
+// ToolResponseBlock wraps one tool result in the <tool_response> envelope.
+func ToolResponseBlock(content string) string {
+	return "<tool_response>\n" + content + "\n</tool_response>"
+}
+
 // AppendToolResult appends a tool result as a user-role <tool_response>
 // message, matching chat_template.jinja's rendering of role=tool turns.
 func AppendToolResult(out []llm.ChatMessage, content string) []llm.ChatMessage {
-	return append(out, llm.ChatMessage{
-		Role:    "user",
-		Content: "<tool_response>\n" + content + "\n</tool_response>",
-	})
+	return append(out, llm.ChatMessage{Role: "user", Content: ToolResponseBlock(content)})
 }
 
 // renderToolPromptBlock renders the "# Tools" block for arbitrary specs —
