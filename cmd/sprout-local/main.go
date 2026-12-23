@@ -46,6 +46,7 @@ func main() {
 	flagVerbose := fs.Bool("v", false, "Verbose: show engine load/debug output")
 	flagTools := fs.String("tools", "", "Tool calling for this session: on, off, or yolo (overrides tools.json)")
 	flagMaxSteps := fs.Int("max-steps", 0, "Tool round-trips per user turn (default 100; env SPROUT_LOCAL_MAX_STEPS)")
+	flagThinking := fs.String("thinking", "", "Let thinking-capable models reason before answering: on or off (default off; env SPROUT_LOCAL_THINKING)")
 	flagMaxTokens := fs.Int("max-tokens", 0, "Generation token cap, thinking trace included (default 8192; env SPROUT_LOCAL_MAX_TOKENS)")
 	fs.Parse(os.Args[1:])
 
@@ -55,6 +56,13 @@ func main() {
 	}
 	if *flagMaxTokens > 0 {
 		config.MaxTokens = *flagMaxTokens
+	}
+	if *flagThinking != "" {
+		on, ok := config.ParseOnOff(*flagThinking)
+		if !ok {
+			log.Fatalf("-thinking: want on or off, got %q", *flagThinking)
+		}
+		config.Thinking = on
 	}
 	config.LoadToolsPreference()
 	if *flagTools != "" {

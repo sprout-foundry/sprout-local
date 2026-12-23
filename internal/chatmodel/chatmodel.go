@@ -524,10 +524,14 @@ func RunGeneration(
 	onDelta func(string),
 ) (text string, metrics TurnMetrics, err error) {
 	rendered := m.FormatChat(messages)
+	if config.Thinking {
+		rendered = m.FormatChatThinking(messages, true)
+	}
 
 	cfg := llm.DefaultGenerateConfig()
 	cfg.MaxTokens = config.MaxTokens
 	cfg.Temperature = temperature
+	cfg.EnableThinking = config.Thinking
 	cfg.ThinkingTokens = false // filter <think>…</think> at the token layer
 
 	gctx, guard := newGenGuard(ctx)

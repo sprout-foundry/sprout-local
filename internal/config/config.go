@@ -36,6 +36,7 @@ import (
 //	SPROUT_LOCAL_TOOL_RESULT_CAP  per-result character cap
 //	SPROUT_LOCAL_COMMAND_TIMEOUT  run_command timeout in seconds
 //	SPROUT_LOCAL_MAX_TOKENS       generation token cap
+//	SPROUT_LOCAL_THINKING         on/off: let the model reason before answering
 
 const (
 	// defaultMaxToolSteps caps tool round-trips per user turn, so a model
@@ -54,8 +55,8 @@ const (
 	//
 	// This cap covers the WHOLE generation — the thinking trace AND the
 	// answer together (the remote path maps it to llama.cpp's n_predict,
-	// which has no separate reasoning budget). Thinking is on by default,
-	// and a reasoning-heavy turn measurably burns ~600+ tokens on the trace
+	// which has no separate reasoning budget). With thinking on, a
+	// reasoning-heavy turn measurably burns ~600+ tokens on the trace
 	// alone before the answer starts, so a 4K cap truncated long answers.
 	// 8192 leaves room for a verbose trace plus a full answer while staying
 	// well under the server's 16K per-slot context. Override with
@@ -68,6 +69,9 @@ var (
 	ToolResultCap  = defaultToolResultCap
 	CommandTimeout = defaultCommandTimeout * time.Second
 	MaxTokens      = defaultMaxTokens
+	// Thinking asks thinking-capable models to reason before answering.
+	// Off by default: on this CPU it multiplies answer latency.
+	Thinking = false
 )
 
 // ToolsRequested is the session switch for tool calling (see /tools and
@@ -84,6 +88,24 @@ func InitTunables() {
 	setPositiveInt("SPROUT_LOCAL_TOOL_RESULT_CAP", func(n int) { ToolResultCap = n })
 	setPositiveSeconds("SPROUT_LOCAL_COMMAND_TIMEOUT", func(d time.Duration) { CommandTimeout = d })
 	setPositiveInt("SPROUT_LOCAL_MAX_TOKENS", func(n int) { MaxTokens = n })
+	if v := strings.TrimSpace(os.Getenv("SPROUT_LOCAL_THINKING")); v != "" {
+		if on, ok := ParseOnOff(v); ok {
+			Thinking = on
+		} else {
+			log.Printf("ignoring SPROUT_LOCAL_THINKING=%q: want on or off", v)
+		}
+	}
+}
+
+// ParseOnOff reads an on/off switch value.
+func ParseOnOff(v string) (on, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "on", "1", "true", "yes":
+		return true, true
+	case "off", "0", "false", "no":
+		return false, true
+	}
+	return false, false
 }
 
 // setPositiveInt parses key as a positive integer and calls set with it.
