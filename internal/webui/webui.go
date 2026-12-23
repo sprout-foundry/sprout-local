@@ -706,6 +706,7 @@ func (s *webServer) handleTurn(ctx context.Context, c *wsClient, modelName strin
 	m := chatmodel.CurrentTurnMetrics()
 	c.enqueue(map[string]any{"metrics": map[string]any{
 		"prompt_tokens": m.PromptTokens,
+		"cached_tokens": m.CachedTokens,
 		"gen_tokens":    m.GenTokens,
 		"tps":           m.TPS(),
 		"pp":            m.PP(),

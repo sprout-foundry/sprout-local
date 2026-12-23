@@ -703,6 +703,7 @@
         if (!mt) return;
         var bits = [];
         if (mt.pp > 0) bits.push('pp ' + mt.pp.toFixed(1) + ' t/s');
+        if (mt.cached_tokens > 0) bits.push('cache ' + mt.cached_tokens + '/' + mt.prompt_tokens);
         bits.push(mt.gen_tokens + ' tok');
         bits.push(mt.tps.toFixed(1) + ' t/s');
         bits.push('ctx ' + mt.context_used + '/' + mt.context_size);

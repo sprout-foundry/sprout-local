@@ -133,6 +133,7 @@ func StreamChat(ctx context.Context, messages []llm.ChatMessage, onDelta func(st
 // generation tokens, wall-clock timing, and context usage.
 type TurnMetrics struct {
 	PromptTokens int    // tokens in the rendered prompt (pp)
+	CachedTokens int    // prompt tokens the server reused from its KV cache
 	PromptMs     int64  // prefill wall time
 	GenTokens    int    // tokens generated
 	GenMs        int64  // generation wall time (includes prefill)
@@ -154,22 +155,27 @@ func (t TurnMetrics) TPS() float64 {
 	return float64(t.GenTokens) / (float64(ms) / 1000)
 }
 
-// PP returns prompt tokens per second from sinter's reported prefill wall
-// time (LastPromptMs). 0 when unknown.
+// PP returns prompt tokens processed per second of prefill; cached tokens
+// cost no prefill, so they are left out. 0 when unknown.
 func (t TurnMetrics) PP() float64 {
-	if t.PromptMs <= 0 || t.PromptTokens == 0 {
+	processed := t.PromptTokens - t.CachedTokens
+	if t.PromptMs <= 0 || processed <= 0 {
 		return 0
 	}
-	return float64(t.PromptTokens) / (float64(t.PromptMs) / 1000)
+	return float64(processed) / (float64(t.PromptMs) / 1000)
 }
 
 // String renders a llama.cpp-style one-liner:
-// "pp 3125.0 t/s · 49 tok · 29.3 t/s · ctx 563/128000" — prompt-processing
-// rate first (from sinter's prefill split), then decode.
+// "pp 3125.0 t/s · cache 512/563 · 49 tok · 29.3 t/s · ctx 563/128000" —
+// prompt processing first, then decode. The cache figure appears only
+// when the server reports one.
 func (t TurnMetrics) String() string {
 	var b strings.Builder
 	if t.PP() > 0 {
 		fmt.Fprintf(&b, "pp %.1f t/s · ", t.PP())
+	}
+	if t.CachedTokens > 0 {
+		fmt.Fprintf(&b, "cache %d/%d · ", t.CachedTokens, t.PromptTokens)
 	}
 	fmt.Fprintf(&b, "%d tok · %.1f t/s · ctx %d/%d",
 		t.GenTokens, t.TPS(), t.ContextUsed, t.ContextSize)
@@ -229,6 +235,7 @@ func TurnMetricsActive() bool { return turnMetricsActive }
 func addMetrics(a, b TurnMetrics) TurnMetrics {
 	return TurnMetrics{
 		PromptTokens: a.PromptTokens + b.PromptTokens,
+		CachedTokens: a.CachedTokens + b.CachedTokens,
 		PromptMs:     a.PromptMs + b.PromptMs,
 		GenTokens:    a.GenTokens + b.GenTokens,
 		GenMs:        a.GenMs + b.GenMs,
@@ -550,17 +557,9 @@ func RunGeneration(
 	LastReasoning = split.trace.String()
 	reasoningMu.Unlock()
 	elapsed := time.Since(start)
-	promptTokens := len(m.TokenizerEncode(rendered))
-
-	metrics = TurnMetrics{
-		PromptTokens: promptTokens,
-		PromptMs:     m.LastPromptMs(),
-		GenTokens:    genTokens,
-		GenMs:        elapsed.Milliseconds(),
-		ContextUsed:  promptTokens + genTokens,
-		ContextSize:  m.ContextLength(),
-		GuardReason:  guard.reason,
-	}
+	metrics = generationMetrics(m, rendered, genTokens)
+	metrics.GenMs = elapsed.Milliseconds()
+	metrics.GuardReason = guard.reason
 	trackMetrics(metrics)
 	if genErr != nil && !guard.triggered {
 		// Real failure (not guard, not cancel): report it.
@@ -595,6 +594,23 @@ func RunGeneration(
 		}
 	}
 	return text, metrics, nil
+}
+
+// generationMetrics fills the prompt and context fields of a generation's
+// metrics. A llama.cpp server reports its own prompt counts, cache reuse
+// included, which also spares a /tokenize round trip for the whole prompt.
+func generationMetrics(m *llm.Model, rendered string, genTokens int) TurnMetrics {
+	t := TurnMetrics{GenTokens: genTokens, ContextSize: m.ContextLength()}
+	if s, ok := m.LastGenerationStats(); ok && s.PromptTokens+s.CachedTokens > 0 {
+		t.PromptTokens = s.PromptTokens + s.CachedTokens
+		t.CachedTokens = s.CachedTokens
+		t.PromptMs = s.PromptMs
+	} else {
+		t.PromptTokens = len(m.TokenizerEncode(rendered))
+		t.PromptMs = m.LastPromptMs()
+	}
+	t.ContextUsed = t.PromptTokens + genTokens
+	return t
 }
 
 // emptyAnswerFallback recovers a generation whose answer is empty but whose
