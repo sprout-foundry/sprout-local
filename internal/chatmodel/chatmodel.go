@@ -310,10 +310,10 @@ func IsSpiral(text string) bool {
 	if len(norm) < probeLen*minCount {
 		return false
 	}
-	
+
 	// Look for repeating patterns throughout the text, not just at the end
 	// Check multiple potential probes:
-	for i := len(norm) - 2*probeLen; i >= 0; i -= probeLen/2 {
+	for i := len(norm) - 2*probeLen; i >= 0; i -= probeLen / 2 {
 		if i+probeLen > len(norm) {
 			continue
 		}
@@ -408,15 +408,15 @@ func ContextWindow(dir string) int {
 	return m.ContextLength()
 }
 
-// thinkSplitter splits a remote generation's decoded token stream into the
-// reasoning trace and the answer. The remote prompt opens a thinking block
-// (sinter remoteRenderChat appends "<|im_start|>assistant\n<think>\n"), so
-// generation starts inside the trace and the model emits "</think>" when it
-// is done reasoning. Markers can split across deltas, so a marker-sized tail
-// is held back until the next delta resolves it.
-//
-// inThink starts true to match the prompt's open cue. A re-opened "<think>"
-// in the answer flips back to trace mode so a second trace is not mislabeled.
+// thinkSplitter splits a generation's decoded token stream into the
+// reasoning trace and the answer. When the prompt ends with an open
+// "<think>" cue (sinter's remote path), generation starts inside the trace
+// and the model emits "</think>" when it is done reasoning. In-process
+// sinter drops the marker tokens before onToken, so there the stream is
+// answer-only and the splitter must start outside the trace. Markers can
+// split across deltas, so a marker-sized tail is held back until the next
+// delta resolves it. A re-opened "<think>" in the answer flips back to
+// trace mode so a second trace is not mislabeled.
 type thinkSplitter struct {
 	inThink bool
 	hold    string
@@ -429,8 +429,14 @@ const (
 	thinkClose = "</think>"
 )
 
-func newThinkSplitter() *thinkSplitter {
-	return &thinkSplitter{inThink: true}
+func newThinkSplitter(startInThink bool) *thinkSplitter {
+	return &thinkSplitter{inThink: startInThink}
+}
+
+// promptOpensThink reports whether a rendered prompt ends with an open
+// thinking cue, so generation begins inside the reasoning trace.
+func promptOpensThink(rendered string) bool {
+	return strings.HasSuffix(strings.TrimRight(rendered, " \n"), thinkOpen)
 }
 
 // feed ingests one decoded delta, routing trace text to the trace builder
@@ -519,12 +525,10 @@ func RunGeneration(
 
 	gctx, guard := newGenGuard(ctx)
 	var genTokens int
-	// The remote path now opens a thinking block (sinter remoteRenderChat),
-	// so the token stream carries the reasoning trace before the answer.
-	// Split it at the delta layer: the trace is stashed in LastReasoning
-	// (the provider forwards it to seed's reasoning channel), the answer
-	// alone to onDelta.
-	split := newThinkSplitter()
+	// Split the trace from the answer at the delta layer: the trace is
+	// stashed in LastReasoning (the provider forwards it to seed's reasoning
+	// channel), the answer alone goes to onDelta.
+	split := newThinkSplitter(promptOpensThink(rendered))
 	onAnswer := func(s string) {
 		if s != "" && onDelta != nil {
 			onDelta(s)

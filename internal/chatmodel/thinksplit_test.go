@@ -3,7 +3,6 @@ package chatmodel
 import (
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 // These tests exercise the real thinkSplitter used by RunGeneration to split
@@ -13,7 +12,7 @@ import (
 // the split and leaked reasoning into the answer.
 
 func TestThinkSplit_basic(t *testing.T) {
-	sp := newThinkSplitter()
+	sp := newThinkSplitter(true)
 	var streamed strings.Builder
 	onAnswer := func(s string) { streamed.WriteString(s) }
 	for _, d := range []string{"reasoning part one ", "</think>", "the answer here"} {
@@ -35,7 +34,7 @@ func TestThinkSplit_basic(t *testing.T) {
 // generation that begins with a stray "</think>" (position 0). The split must
 // not lose the answer/tool-call that follows.
 func TestThinkSplit_strayLeadingClose(t *testing.T) {
-	sp := newThinkSplitter()
+	sp := newThinkSplitter(true)
 	var streamed strings.Builder
 	onAnswer := func(s string) { streamed.WriteString(s) }
 	sp.feed("</think>\n\n", onAnswer)
@@ -49,7 +48,7 @@ func TestThinkSplit_strayLeadingClose(t *testing.T) {
 // TestThinkSplit_markerSplitAcrossDeltas ensures a marker spanning two deltas
 // is still detected and routed correctly.
 func TestThinkSplit_markerSplitAcrossDeltas(t *testing.T) {
-	sp := newThinkSplitter()
+	sp := newThinkSplitter(true)
 	var streamed strings.Builder
 	onAnswer := func(s string) { streamed.WriteString(s) }
 	sp.feed("reasoning </th", onAnswer)
@@ -66,7 +65,7 @@ func TestThinkSplit_markerSplitAcrossDeltas(t *testing.T) {
 // TestThinkSplit_reopenBlock ensures a "<think>" re-opened mid-answer routes
 // the second trace to the trace builder, not the answer.
 func TestThinkSplit_reopenBlock(t *testing.T) {
-	sp := newThinkSplitter()
+	sp := newThinkSplitter(true)
 	var streamed strings.Builder
 	onAnswer := func(s string) { streamed.WriteString(s) }
 	sp.feed("first reasoning", onAnswer)
@@ -88,52 +87,64 @@ func TestThinkSplit_reopenBlock(t *testing.T) {
 	}
 }
 
-// TestEmptyAnswerFallback covers the graceful-degradation path for a
-// generation whose answer is empty but whose reasoning trace is substantial
-// (the model rambled in the trace and never closed </think>). Without the
-// fallback, seed's blank-response guard would turn the empty answer into a
-// hard error.
+// TestThinkSplit_answerOnlyStream covers the in-process path: sinter drops
+// the <think>/</think> marker tokens before onToken, so the stream is the
+// answer alone and must stream through untouched.
+func TestThinkSplit_answerOnlyStream(t *testing.T) {
+	sp := newThinkSplitter(false)
+	var streamed strings.Builder
+	onAnswer := func(s string) { streamed.WriteString(s) }
+	for _, d := range []string{"Paris is ", "the capital ", "of France."} {
+		sp.feed(d, onAnswer)
+	}
+	sp.flush(onAnswer)
+	if streamed.String() != "Paris is the capital of France." {
+		t.Errorf("streamed = %q", streamed.String())
+	}
+	if sp.trace.Len() != 0 {
+		t.Errorf("answer routed to trace: %q", sp.trace.String())
+	}
+}
+
+func TestPromptOpensThink(t *testing.T) {
+	cases := map[string]bool{
+		"<|im_start|>assistant\n<think>\n":               true,
+		"<|im_start|>assistant\n<think>":                 true,
+		"<|im_start|>assistant\n<think>\n\n</think>\n\n": false,
+		"<|im_start|>assistant\n":                        false,
+		"":                                               false,
+	}
+	for prompt, want := range cases {
+		if got := promptOpensThink(prompt); got != want {
+			t.Errorf("promptOpensThink(%q) = %v, want %v", prompt, got, want)
+		}
+	}
+}
+
+// TestEmptyAnswerFallback covers a generation whose answer is empty but
+// whose reasoning trace is not (the model never closed </think>). Returning
+// empty would trip seed's blank-response guard.
 func TestEmptyAnswerFallback(t *testing.T) {
-	longTrace := strings.Repeat("rambling reasoning line. ", 300) // > 2000 chars
+	const note = "(the model rambled in its reasoning trace and never produced an answer)"
+	longTrace := strings.Repeat("rambling reasoning line. ", 300)
 
-	// Empty answer + substantial trace + tokens generated -> trace tail used.
-	got := emptyAnswerFallback("", longTrace, 500)
-	if got == "" {
-		t.Fatal("fallback returned empty; want trace tail")
+	if got := emptyAnswerFallback("", longTrace, 500); got != note {
+		t.Errorf("prose-only trace: got %q, want the note", got[:min(80, len(got))])
 	}
-	if !strings.Contains(got, "did not finish its answer") {
-		t.Errorf("fallback missing note: %q", got[:min(80, len(got))])
-	}
-	if len(got) > 2100+200 {
-		t.Errorf("fallback not bounded to ~trace tail: %d chars", len(got))
-	}
-
-	// Non-empty answer -> untouched.
 	if got := emptyAnswerFallback("real answer", longTrace, 500); got != "real answer" {
 		t.Errorf("non-empty answer modified: %q", got)
 	}
-
-	// Empty answer, empty trace -> left empty (honest empty generation).
 	if got := emptyAnswerFallback("", "", 500); got != "" {
 		t.Errorf("empty+empty should stay empty: %q", got)
 	}
-
-	// Empty answer, no tokens generated -> left empty.
 	if got := emptyAnswerFallback("", longTrace, 0); got != "" {
 		t.Errorf("zero-token generation should stay empty: %q", got)
 	}
 
-	// Short trace -> whole trace used (no truncation needed).
-	got = emptyAnswerFallback("", "short trace text", 50)
-	if !strings.Contains(got, "short trace text") {
-		t.Errorf("short trace not included: %q", got)
-	}
-
-	// Multi-byte runes: the byte-slice tail must not start mid-rune.
-	multiByte := strings.Repeat("éèê àçù ", 500) // > 2000 bytes, multibyte
-	got = emptyAnswerFallback("", multiByte, 500)
-	body := strings.TrimPrefix(got, "*(the model did not finish its answer — showing the end of its reasoning)*\n\n")
-	if !utf8.ValidString(body) {
-		t.Errorf("fallback tail is not valid UTF-8: %q", body[:min(40, len(body))])
+	// Tool calls left inside the trace come back verbatim so the provider
+	// can still parse and run them.
+	withCall := "thinking\n<tool_call>\n<function=list_dir>\n</function>\n</tool_call>"
+	if got := emptyAnswerFallback("", withCall, 50); got != withCall {
+		t.Errorf("trace with tool call: got %q", got)
 	}
 }
