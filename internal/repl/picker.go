@@ -121,7 +121,7 @@ func pickModelInteractive(reader *bufio.Reader, names []string, current string) 
 		b.WriteString(mdterm.AnsiStyle("Select a model", mdterm.AnsiBold) +
 			mdterm.AnsiStyle("  (↑/↓ move, type to filter, Enter select, q/Esc cancel)", mdterm.AnsiGray) + "\n\n")
 		if filter != "" {
-			b.WriteString(mdterm.AnsiStyle("filter: ", mdterm.AnsiGray)+filter+"\n\n")
+			b.WriteString(mdterm.AnsiStyle("filter: ", mdterm.AnsiGray) + filter + "\n\n")
 		}
 		if len(matches) == 0 {
 			b.WriteString(mdterm.AnsiStyle("  no models match", mdterm.AnsiGray) + "\n")

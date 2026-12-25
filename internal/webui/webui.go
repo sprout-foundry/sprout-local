@@ -859,9 +859,9 @@ func (s *webServer) handlePullCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"catalog":     entries,
-		"suggested":   suggested.Name,
-		"installed":   chatmodel.AvailableModels(),
+		"catalog":      entries,
+		"suggested":    suggested.Name,
+		"installed":    chatmodel.AvailableModels(),
 		"models_roots": paths.ModelRoots(),
 	})
 }
