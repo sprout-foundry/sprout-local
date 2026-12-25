@@ -2,7 +2,7 @@ module github.com/sprout-foundry/sprout-local
 
 go 1.26.0
 
-require github.com/sprout-foundry/sinter v0.12.0
+require github.com/sprout-foundry/sinter v0.16.0
 
 require golang.org/x/sys v0.51.0
 

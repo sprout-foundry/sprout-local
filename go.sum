@@ -4,6 +4,8 @@ github.com/sprout-foundry/seed v1.12.6 h1:fUsKy0OcxBc70YEbS7hWBL/zAjOlqfMkKKuXcQ
 github.com/sprout-foundry/seed v1.12.6/go.mod h1:pmi/FFipp9juUY2LnHwhuejGtwbiQa581u/6wTFIxCU=
 github.com/sprout-foundry/sinter v0.12.0 h1:8Ik0q3kem77mp5PSGFKZL2P5UF9bfBdw+KpfgdQXYPk=
 github.com/sprout-foundry/sinter v0.12.0/go.mod h1:yhD1ZvfyrP757AYutliNVpx9ihk2FtE9Uuds5UtIF7I=
+github.com/sprout-foundry/sinter v0.16.0 h1:SiVypdQygapsIIszdsO6tWg9EWzGSUje1lx8F3lymqM=
+github.com/sprout-foundry/sinter v0.16.0/go.mod h1:yhD1ZvfyrP757AYutliNVpx9ihk2FtE9Uuds5UtIF7I=
 golang.org/x/image v0.46.0 h1:b1+oYj0Jbp6K5MDT4i4/eZpYlk3V8SJhhDKh6LBHAyQ=
 golang.org/x/image v0.46.0/go.mod h1:3B3W05VGVQyuXucLINLjXKrqISASfi4Xj+iCVkLMwew=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
