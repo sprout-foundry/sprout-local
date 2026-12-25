@@ -862,10 +862,20 @@ func StripWrapperTag(s string) string {
 	return s
 }
 
-// StripOutputNoise trims surrounding quotes/backticks the model sometimes
-// wraps responses in.
+// StripOutputNoise removes one pair of quotes or backticks the model
+// sometimes wraps a whole response in. Only a matching pair with no other
+// occurrence of that character inside counts, so fenced code blocks and
+// answers that merely start or end with a quote keep their punctuation.
 func StripOutputNoise(s string) string {
-	return strings.TrimSpace(strings.Trim(s, "'\"`"))
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 {
+		q := s[0]
+		inner := s[1 : len(s)-1]
+		if (q == '"' || q == '\'' || q == '`') && s[len(s)-1] == q && !strings.ContainsRune(inner, rune(q)) {
+			s = strings.TrimSpace(inner)
+		}
+	}
+	return s
 }
 
 func CtxBg() context.Context { return context.Background() }

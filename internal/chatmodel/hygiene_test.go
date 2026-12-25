@@ -54,6 +54,11 @@ func TestStripOutputNoise(t *testing.T) {
 		{"`code`", "code"},
 		{"  spaced  ", "spaced"},
 		{"no noise", "no noise"},
+		{"Files:\n\n```\na.md\n```", "Files:\n\n```\na.md\n```"},
+		{"```go\nx := 1\n```", "```go\nx := 1\n```"},
+		{`He said "hi"`, `He said "hi"`},
+		{`"a" and "b"`, `"a" and "b"`},
+		{"it's Bob's", "it's Bob's"},
 	}
 	for _, tt := range tests {
 		if got := StripOutputNoise(tt.in); got != tt.want {
