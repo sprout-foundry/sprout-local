@@ -31,3 +31,12 @@ func collapseThinkingLoop(m thinkingLoopReporter, trace string) string {
 	}
 	return trace
 }
+
+// StripSegmentMarkers removes Inkling's segment tokens from text that kept
+// them for parsing.
+func StripSegmentMarkers(s string) string {
+	for marker := range segmentMarkers {
+		s = strings.ReplaceAll(s, marker, "")
+	}
+	return s
+}

@@ -214,6 +214,9 @@ func renderToolPromptBlock(specs []ToolSpec) string {
 // name="…">v</param></function> inside <tools>…</tools>, per its official
 // chat_template.jinja (tool usage guidelines quoted from the template).
 func RenderToolPromptBlockFor(specs []ToolSpec, protocol string) string {
+	if protocol == "inkling" {
+		return "" // the Inkling template renders its own tool_declare segment
+	}
 	if protocol == "minicpm5" {
 		var sb strings.Builder
 		sb.WriteString("# Tools\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>")
@@ -290,28 +293,30 @@ func toolPromptBlock() string {
 // ─── Protocol selection ──────────────────────────────────────────────────
 
 // ToolProtocolForModelDir reports the tool-call protocol a model directory
-// speaks: "minicpm5" for MiniCPM5 (native <function name="…"><param …/></function>
+// speaks: "inkling" for Inkling 2 (its template's invoke_tool_json
+// segments), "minicpm5" for MiniCPM5 (native <function name="…"><param …/></function>
 // XML), "qwen" for everything else (the qwen3.5 <tool_call>/<function=name>
 // markup).
 //
-// The tokenizer is the source of truth: MiniCPM5 ships model_type "llama"
-// (it is a Llama-architecture model), so config.json cannot distinguish it
-// from any other Llama-format dir — and the official openbmb MLX export has
-// an empty `{}` config.json entirely. The /think + /no_think control tokens
-// in tokenizer.json are MiniCPM5-family specific. config.json's model_type
-// stays as a secondary hint for dirs without those tokens.
+// For MiniCPM5 the tokenizer is the source of truth: it ships model_type
+// "llama" (it is a Llama-architecture model), so config.json cannot
+// distinguish it from any other Llama-format dir — and the official openbmb
+// MLX export has an empty `{}` config.json entirely. The /think + /no_think
+// control tokens in tokenizer.json are MiniCPM5-family specific.
+// config.json's model_type stays as a secondary hint for dirs without them.
 func ToolProtocolForModelDir(dir string) string {
-	if isMiniCPM5Tokenizer(filepath.Join(dir, "tokenizer.json")) {
-		return "minicpm5"
+	var cfg struct {
+		ModelType string `json:"model_type"`
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil {
-		var cfg struct {
-			ModelType string `json:"model_type"`
-		}
-		if json.Unmarshal(data, &cfg) == nil &&
-			strings.Contains(strings.ToLower(cfg.ModelType), "minicpm") {
-			return "minicpm5"
-		}
+		_ = json.Unmarshal(data, &cfg)
+	}
+	if strings.HasPrefix(cfg.ModelType, inklingArchPrefix) {
+		return "inkling"
+	}
+	if isMiniCPM5Tokenizer(filepath.Join(dir, "tokenizer.json")) ||
+		strings.Contains(strings.ToLower(cfg.ModelType), "minicpm") {
+		return "minicpm5"
 	}
 	return "qwen"
 }
@@ -382,6 +387,13 @@ func extractToolCalls(text string) (remaining string, calls []ParsedToolCall) {
 
 // ExtractToolCallsFor is extractToolCalls with an explicit protocol.
 func ExtractToolCallsFor(text, protocol string) (remaining string, calls []ParsedToolCall) {
+	if protocol == "inkling" {
+		remaining, calls = extractInklingCalls(text)
+		if len(calls) > 0 {
+			return remaining, calls
+		}
+		return extractQwenToolCalls(remaining)
+	}
 	if protocol == "minicpm5" {
 		remaining, calls = extractMiniCPM5Calls(text)
 		if len(calls) > 0 {

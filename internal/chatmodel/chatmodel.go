@@ -544,7 +544,21 @@ func RunGenerationWithTrace(
 	if config.Thinking {
 		rendered = m.FormatChatThinking(messages, true)
 	}
+	return RunPrompt(ctx, m, rawModelDir, rendered, false, onDelta, onTrace)
+}
 
+// RunPrompt is the generation core on an already rendered prompt.
+// keepSegmentMarkers passes Inkling's segment tokens through to the output
+// for a caller that parses them (its tool calls live in those segments).
+func RunPrompt(
+	ctx context.Context,
+	m *llm.Model,
+	rawModelDir string,
+	rendered string,
+	keepSegmentMarkers bool,
+	onDelta func(string),
+	onTrace func(string),
+) (text string, metrics TurnMetrics, err error) {
 	cfg := llm.DefaultGenerateConfig()
 	cfg.MaxTokens = config.MaxTokens
 	cfg.Temperature = temperature
@@ -576,7 +590,7 @@ func RunGenerationWithTrace(
 	genErr := m.Generate(gctx, rendered, cfg, func(id int) {
 		genTokens++
 		delta := m.DecodeToken(id)
-		if segmentMarkers[delta] {
+		if !keepSegmentMarkers && segmentMarkers[delta] {
 			return
 		}
 		if guard.feed(delta) {

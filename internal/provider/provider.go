@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sprout-foundry/seed/core"
 	"github.com/sprout-foundry/sinter/llm"
@@ -53,7 +54,7 @@ type Provider struct {
 	trace       TraceDisplay
 	displayMode mdterm.Mode // styled (terminal) or raw (web socket)
 	chatCount   int         // generations this turn (iteration boundary detection)
-	// protocolName caches the model's tool protocol ("qwen" or "minicpm5").
+	// protocolName caches the model's tool protocol ("qwen", "minicpm5" or "inkling").
 	protocolName string
 	// ctxWindow caches the model's resolved context window (0 = not yet
 	// resolved). Resolved lazily on first Info() so the remote path reports
@@ -176,9 +177,15 @@ func (p *Provider) chat(ctx context.Context, req *core.ChatRequest, handler core
 	p.chatCount++
 
 	toolsOn := len(req.Tools) > 0
-	msgs := renderSeedMessagesFor(req.Messages, p.protocol())
-	if toolsOn {
-		msgs = appendToolPromptFor(msgs, req.Tools, p.protocol())
+	inkling := toolsOn && p.protocol() == "inkling"
+	var msgs []llm.ChatMessage
+	if inkling {
+		msgs = renderInklingMessages(req.Messages)
+	} else {
+		msgs = renderSeedMessagesFor(req.Messages, p.protocol())
+		if toolsOn {
+			msgs = appendToolPromptFor(msgs, req.Tools, p.protocol())
+		}
 	}
 
 	var display *mdterm.StreamPrinter
@@ -199,12 +206,22 @@ func (p *Provider) chat(ctx context.Context, req *core.ChatRequest, handler core
 	if p.trace != nil {
 		onTrace = p.trace.Trace
 	}
-	raw, _, err := chatmodel.RunGenerationWithTrace(ctx, m, p.modelDir, msgs, func(delta string) {
+	onDelta := func(delta string) {
 		if p.trace != nil {
 			p.trace.End()
 		}
 		filter.write(delta)
-	}, onTrace)
+	}
+	var raw string
+	if inkling {
+		prompt, ok := m.FormatChatTools(msgs, inklingToolSpecs(req.Tools))
+		if !ok {
+			return nil, fmt.Errorf("model %s has no Inkling tool template", p.modelDir)
+		}
+		raw, _, err = chatmodel.RunPrompt(ctx, m, p.modelDir, prompt, true, onDelta, onTrace)
+	} else {
+		raw, _, err = chatmodel.RunGenerationWithTrace(ctx, m, p.modelDir, msgs, onDelta, onTrace)
+	}
 	if p.trace != nil {
 		p.trace.End()
 	}
@@ -212,9 +229,8 @@ func (p *Provider) chat(ctx context.Context, req *core.ChatRequest, handler core
 		return nil, err
 	}
 
-	text := chatmodel.HygieneAll(raw)
-	plain, calls := tools.ExtractToolCallsFor(text, p.protocol())
-	plain = strings.TrimSpace(plain)
+	plain, calls := tools.ExtractToolCallsFor(chatmodel.HygieneAll(raw), p.protocol())
+	plain = strings.TrimSpace(chatmodel.StripSegmentMarkers(plain))
 	if len(calls) == 0 {
 		// A model that never closed  may have emitted its tool calls
 		// inside the reasoning trace (which emptyAnswerFallback surfaces as
@@ -290,7 +306,7 @@ func (p *Provider) responseFor(raw string, calls []tools.ParsedToolCall) *core.C
 			args = []byte("{}")
 		}
 		tc = append(tc, core.ToolCall{
-			ID:   fmt.Sprintf("call_%d", i),
+			ID:   fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), i),
 			Type: "function",
 			Function: core.ToolCallFunction{
 				Name:      c.Name,

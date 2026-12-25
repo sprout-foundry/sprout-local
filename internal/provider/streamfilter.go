@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sprout-foundry/sprout-local/internal/mdterm"
+	"github.com/sprout-foundry/sprout-local/internal/tools"
 )
 
 // toolStreamFilter suppresses tool-call markup from the streamed display
@@ -24,8 +25,10 @@ type toolStreamFilter struct {
 	tools   bool
 	tail    string // held-back characters not yet emitted
 	inCall  bool   // inside a tool-call block
-	// protocol selects the markup pair ("qwen" default, "minicpm5").
+	// protocol selects the markup pair ("qwen" default, "minicpm5"), or
+	// Inkling's segment tokens ("inkling").
 	protocol string
+	segment  inklingSegment
 }
 
 const toolCallTag = "<tool_call>"
@@ -58,6 +61,10 @@ func (f *toolStreamFilter) emit(s string) {
 func (f *toolStreamFilter) write(delta string) {
 	if !f.tools {
 		f.emit(delta)
+		return
+	}
+	if f.protocol == "inkling" {
+		f.writeInkling(delta)
 		return
 	}
 	openTag, closeTag := f.streamTags()
@@ -102,6 +109,13 @@ func (f *toolStreamFilter) close() {
 	if !f.tools {
 		return
 	}
+	if f.protocol == "inkling" {
+		if !strings.HasPrefix(f.tail, "<|") {
+			f.emitInkling(f.tail)
+		}
+		f.tail = ""
+		return
+	}
 	if f.inCall {
 		// Inside <tool_call>…: drop markup, but the model may have written
 		// prose before the block opened — that already streamed. The tail
@@ -111,5 +125,56 @@ func (f *toolStreamFilter) close() {
 	if f.tail != "" {
 		f.emit(f.tail)
 		f.tail = ""
+	}
+}
+
+// inklingSegment is where an Inkling stream is.
+type inklingSegment int
+
+const (
+	segOutside inklingSegment = iota // before any segment header
+	segHeader                        // after <|message_model|>: a tool name or the kind token
+	segText                          // after <|content_text|>
+	segCall                          // after <|content_invoke_tool_json|>
+)
+
+// writeInkling shows text segments and text outside any segment, and hides
+// headers and tool-call segments. Deltas arrive re-chunked, so markers are
+// found in the buffered text; a trailing "<|" without its "|>" is held back.
+func (f *toolStreamFilter) writeInkling(delta string) {
+	f.tail += delta
+	for {
+		i := strings.Index(f.tail, "<|")
+		if i < 0 {
+			f.emitInkling(f.tail)
+			f.tail = ""
+			return
+		}
+		f.emitInkling(f.tail[:i])
+		f.tail = f.tail[i:]
+		j := strings.Index(f.tail, "|>")
+		if j < 0 {
+			return
+		}
+		marker := f.tail[:j+2]
+		f.tail = f.tail[j+2:]
+		switch marker {
+		case tools.InklingMessageModel:
+			f.segment = segHeader
+		case tools.InklingEndMessage:
+			f.segment = segOutside
+		case tools.InklingContentText:
+			f.segment = segText
+		case tools.InklingInvokeToolJSON:
+			f.segment = segCall
+		default:
+			f.emitInkling(marker)
+		}
+	}
+}
+
+func (f *toolStreamFilter) emitInkling(s string) {
+	if f.segment == segOutside || f.segment == segText {
+		f.emit(s)
 	}
 }
