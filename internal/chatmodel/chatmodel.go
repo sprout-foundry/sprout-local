@@ -429,7 +429,6 @@ type thinkSplitter struct {
 	hold    string
 	answer  strings.Builder
 	trace   strings.Builder
-	onTrace func(string) // optional live stream of trace text
 }
 
 const (
@@ -485,13 +484,7 @@ func (s *thinkSplitter) feed(delta string, onAnswer func(string)) {
 }
 
 func (s *thinkSplitter) writeTrace(text string) {
-	if text == "" {
-		return
-	}
 	s.trace.WriteString(text)
-	if s.onTrace != nil {
-		s.onTrace(text)
-	}
 }
 
 // emitAnswer records answer text and streams it live.
@@ -557,14 +550,23 @@ func RunGenerationWithTrace(
 	cfg.Temperature = temperature
 	cfg.EnableThinking = config.Thinking
 	cfg.ThinkingTokens = false // filter <think>…</think> at the token layer
+	cfg.MaxThinkingTokens = maxThinkingTokens
+	cfg.RecoverThinking = true
+
+	var trace strings.Builder
+	cfg.ReasoningFn = func(chunk string) {
+		trace.WriteString(chunk)
+		if onTrace != nil && chunk != "" {
+			onTrace(chunk)
+		}
+	}
 
 	gctx, guard := newGenGuard(ctx)
 	var genTokens int
-	// Split the trace from the answer at the delta layer: the trace is
-	// stashed in LastReasoning (the provider forwards it to seed's reasoning
-	// channel), the answer alone goes to onDelta.
-	split := newThinkSplitter(promptOpensThink(rendered))
-	split.onTrace = onTrace
+	// The trace arrives through ReasoningFn on both paths. The splitter only
+	// keeps the remote path's raw thinking text out of the answer; its own
+	// trace copy is discarded.
+	split := newThinkSplitter(llm.RemoteInferenceActive() && promptOpensThink(rendered))
 	onAnswer := func(s string) {
 		if s != "" && onDelta != nil {
 			onDelta(s)
@@ -574,6 +576,9 @@ func RunGenerationWithTrace(
 	genErr := m.Generate(gctx, rendered, cfg, func(id int) {
 		genTokens++
 		delta := m.DecodeToken(id)
+		if segmentMarkers[delta] {
+			return
+		}
 		if guard.feed(delta) {
 			return // guard fired: stop emitting; ctx cancel ends the loop
 		}
@@ -582,8 +587,9 @@ func RunGenerationWithTrace(
 	// Flush whatever the hold-back is still holding. Answer text is streamed
 	// to onDelta like the inline deltas.
 	split.flush(onAnswer)
+	reasoning := collapseThinkingLoop(m, trace.String())
 	reasoningMu.Lock()
-	LastReasoning = split.trace.String()
+	LastReasoning = reasoning
 	reasoningMu.Unlock()
 	elapsed := time.Since(start)
 	metrics = generationMetrics(m, rendered, genTokens)
@@ -610,7 +616,7 @@ func RunGenerationWithTrace(
 	// turn with a confusing error. Degrade gracefully: surface the tail of
 	// the trace as the answer so the user gets the model's reasoning
 	// instead of a hard failure.
-	guardText = emptyAnswerFallback(guardText, split.trace.String(), genTokens)
+	guardText = emptyAnswerFallback(guardText, reasoning, genTokens)
 	text = HygieneAll(guardText)
 	if os.Getenv("SPROUT_LOCAL_RAW") == "1" {
 		if text == "" && genTokens > 0 {
