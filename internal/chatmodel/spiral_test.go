@@ -32,7 +32,11 @@ func TestSpiralDetection(t *testing.T) {
 	}
 
 	// Legit prose with a repeated refrain (refrain does not dominate).
-	refrain := strings.Repeat("The ocean covers more than 70% of our planet's surface. ", 10) +
+	refrain := "The ocean covers more than 70% of our planet's surface. " +
+		"It produces about half of the oxygen we breathe and absorbs a large share of the carbon we emit. " +
+		"Currents carry heat from the equator toward the poles and shape the climate on every continent. " +
+		"Fisheries feed billions of people, and coastal wetlands shelter towns from storms. " +
+		"Most of the deep sea is still unmapped, and new species are described every year. " +
 		strings.Repeat("And that is why the ocean matters. ", 3)
 	if IsSpiral(refrain) {
 		t.Error("refrain prose flagged as spiral")
