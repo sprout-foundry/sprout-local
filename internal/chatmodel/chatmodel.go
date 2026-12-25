@@ -606,7 +606,13 @@ func RunPrompt(
 	LastReasoning = reasoning
 	reasoningMu.Unlock()
 	elapsed := time.Since(start)
-	metrics = generationMetrics(m, rendered, genTokens)
+	// In-process sinter streams thinking only to ReasoningFn, so onToken
+	// never counted it; the remote path already did.
+	decoded := genTokens
+	if !llm.RemoteInferenceActive() && trace.Len() > 0 {
+		decoded += len(m.TokenizerEncode(trace.String()))
+	}
+	metrics = generationMetrics(m, rendered, decoded)
 	metrics.GenMs = elapsed.Milliseconds()
 	metrics.GuardReason = guard.reason
 	trackMetrics(metrics)
